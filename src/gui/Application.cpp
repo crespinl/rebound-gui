@@ -363,9 +363,9 @@ void Application::frame()
     drawDockSpace();
 
     auto const setupResult = drawSetupPanel(setup_, setupPanel_);
-    if (setupResult.presetLoaded)
+    if (setupResult.presetRequested)
     {
-        loadSetup(setup_);
+        runAfterSaveCheck(PendingAction::NewFromPreset, *setupResult.presetRequested);
     }
     else if (setupResult.changed)
     {

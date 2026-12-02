@@ -16,8 +16,10 @@ struct SetupPanelState
 
 struct SetupPanelResult
 {
-    bool changed = false;      // the setup was edited
-    bool presetLoaded = false; // the setup was replaced by a preset
+    bool changed = false; // the setup was edited
+    // The user asked to load this preset. The panel does not replace the setup
+    // itself: the application first asks about unsaved changes.
+    std::optional<std::size_t> presetRequested;
 };
 
 // Editor for the initial conditions, integrator and physics options.

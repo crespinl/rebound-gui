@@ -69,7 +69,7 @@ bool enumCombo(char const* label, Enum& value, std::array<char const*, N> const&
     return false;
 }
 
-bool drawPresets(SimulationSetup& setup, SetupPanelState& state)
+std::optional<std::size_t> drawPresets(SetupPanelState& state)
 {
     auto const list = presets();
     state.presetIndex = std::clamp(state.presetIndex, 0, static_cast<int>(list.size()) - 1);
@@ -85,14 +85,11 @@ bool drawPresets(SimulationSetup& setup, SetupPanelState& state)
         ImGui::EndCombo();
     }
     ImGui::SameLine();
+    std::optional<std::size_t> requested;
     if (ImGui::Button("Load"))
-    {
-        setup = list[state.presetIndex].make();
-        state.selectedBody.reset();
-        return true;
-    }
+        requested = static_cast<std::size_t>(state.presetIndex);
     ImGui::TextDisabled("%s", list[state.presetIndex].description.data());
-    return false;
+    return requested;
 }
 
 bool drawUnits(SimulationSetup& setup)
@@ -416,8 +413,7 @@ SetupPanelResult drawSetupPanel(SimulationSetup& setup, SetupPanelState& state)
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 11.0f);
 
     ImGui::SeparatorText("Start from a preset");
-    result.presetLoaded = drawPresets(setup, state);
-    result.changed |= result.presetLoaded;
+    result.presetRequested = drawPresets(state);
 
     ImGui::SeparatorText("Simulation");
     result.changed |= ImGui::InputText("Title", &setup.title);
