@@ -128,7 +128,7 @@ bool drawIntegrator(SimulationSetup& setup)
     auto const& current = integratorDescription(s.type);
     auto const time = unitInfo(setup.units).time;
 
-    if (ImGui::BeginCombo("Integrator", current.label.data()))
+    if (ImGui::BeginCombo("Integrator##type", current.label.data()))
     {
         for (auto const& desc : integratorDescriptions)
         {
