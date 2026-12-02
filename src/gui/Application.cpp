@@ -1,3 +1,21 @@
+// rebound-gui: a graphical interface for the REBOUND N-body integrator.
+// Copyright (C) 2026 crespinl
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "gui/Application.hpp"
 
 #include "core/CodeExport.hpp"
@@ -1186,6 +1204,8 @@ void Application::drawAboutWindow()
     {
         ImGui::Text("rebound-gui %s", REBOUND_GUI_VERSION);
         ImGui::Text("A graphical interface for the REBOUND N-body code (version %s).", reb_version_str);
+        ImGui::TextDisabled("Free software under the GNU GPL, version 3 or later. It comes with ABSOLUTELY NO "
+                            "WARRANTY.");
         ImGui::Separator();
         ImGui::TextUnformatted("If you use REBOUND in scientific work, please cite the REBOUND papers:");
         ImGui::BulletText("Rein & Liu 2012, A&A 537, A128 (REBOUND)");

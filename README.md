@@ -97,3 +97,10 @@ cmake/      dependency management (FetchContent)
 - REBOUND files do not store function pointers: after opening a file with collisions, the collision
   resolution is set to "merge" (a note is written in the log). Projects store it in their setup and
   restore it.
+
+## License
+
+rebound-gui is free software, released under the GNU General Public License, version 3 or (at your option)
+any later version, like REBOUND itself. See [LICENSE](LICENSE). The dependencies keep their own licenses
+(REBOUND: GPL-3.0-or-later; GLFW: zlib; Dear ImGui, GLM, nlohmann/json: MIT; stb: public domain / MIT;
+nativefiledialog-extended: zlib).
