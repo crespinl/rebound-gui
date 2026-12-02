@@ -1,0 +1,220 @@
+#include "core/Presets.hpp"
+#include "gui/Application.hpp"
+#include "gui/FrameRecorder.hpp"
+
+#include <GLFW/glfw3.h>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
+
+#include <charconv>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <print>
+#include <ranges>
+#include <span>
+#include <string_view>
+
+namespace
+{
+
+void glfwErrorCallback(int error, char const* description)
+{
+    std::println(stderr, "GLFW error {}: {}", error, description);
+}
+
+struct GlfwContext
+{
+    GlfwContext() { ok = glfwInit() == GLFW_TRUE; }
+    ~GlfwContext()
+    {
+        if (ok)
+            glfwTerminate();
+    }
+    GlfwContext(GlfwContext const&) = delete;
+    GlfwContext& operator=(GlfwContext const&) = delete;
+    bool ok = false;
+};
+
+struct WindowDeleter
+{
+    void operator()(GLFWwindow* window) const { glfwDestroyWindow(window); }
+};
+
+struct Options
+{
+    std::optional<std::size_t> preset;
+    bool run = false;
+    bool orbits = false;
+    std::optional<std::filesystem::path> screenshot; // save the window after `frames` frames, then quit
+    int frames = 120;
+};
+
+void printUsage()
+{
+    std::println("Usage: rebound-gui [options]");
+    std::println("  --preset N           start with preset number N:");
+    for (auto const [i, preset] : std::views::enumerate(rgui::presets()))
+        std::println("                         {} = {}", i, preset.name);
+    std::println("  --run                start the simulation immediately");
+    std::println("  --orbits             show osculating orbits");
+    std::println("  --screenshot FILE    save a PNG of the window after --frames frames and quit");
+    std::println("  --frames N           number of frames before the screenshot (default 120)");
+}
+
+std::optional<Options> parseOptions(std::span<char* const> args)
+{
+    Options options;
+    auto parseInt = [](std::string_view text) -> std::optional<int> {
+        int value = 0;
+        auto const [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (ec != std::errc {} || ptr != text.data() + text.size() || value < 0)
+            return std::nullopt;
+        return value;
+    };
+    for (std::size_t i = 1; i < args.size(); ++i)
+    {
+        std::string_view const arg = args[i];
+        bool const hasValue = i + 1 < args.size();
+        if (arg == "--help" || arg == "-h")
+        {
+            printUsage();
+            std::exit(EXIT_SUCCESS);
+        }
+        else if (arg == "--run")
+        {
+            options.run = true;
+        }
+        else if (arg == "--orbits")
+        {
+            options.orbits = true;
+        }
+        else if (arg == "--preset" && hasValue)
+        {
+            auto const value = parseInt(args[++i]);
+            if (!value)
+                return std::nullopt;
+            options.preset = static_cast<std::size_t>(*value);
+        }
+        else if (arg == "--frames" && hasValue)
+        {
+            auto const value = parseInt(args[++i]);
+            if (!value)
+                return std::nullopt;
+            options.frames = *value;
+        }
+        else if (arg == "--screenshot" && hasValue)
+        {
+            options.screenshot = args[++i];
+        }
+        else
+        {
+            return std::nullopt;
+        }
+    }
+    return options;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    auto const options = parseOptions(std::span(argv, static_cast<std::size_t>(argc)));
+    if (!options)
+    {
+        printUsage();
+        return EXIT_FAILURE;
+    }
+
+    glfwSetErrorCallback(glfwErrorCallback);
+    GlfwContext glfw;
+    if (!glfw.ok)
+        return EXIT_FAILURE;
+
+    char const* glslVersion = "#version 150";
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#ifdef __APPLE__
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#endif
+    glfwWindowHint(GLFW_SAMPLES, 4);
+
+    float const contentScale = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor());
+    std::unique_ptr<GLFWwindow, WindowDeleter> window(glfwCreateWindow(static_cast<int>(1600 * contentScale),
+        static_cast<int>(950 * contentScale), "REBOUND GUI", nullptr, nullptr));
+    if (!window)
+        return EXIT_FAILURE;
+    glfwMakeContextCurrent(window.get());
+    glfwSwapInterval(1); // vsync
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(contentScale);
+    style.FontScaleDpi = contentScale;
+    style.WindowRounding = 4.0f;
+    style.FrameRounding = 3.0f;
+
+    ImGui_ImplGlfw_InitForOpenGL(window.get(), true);
+    ImGui_ImplOpenGL3_Init(glslVersion);
+
+    {
+        rgui::Application app;
+        if (options->preset && !app.loadPreset(*options->preset))
+        {
+            printUsage();
+            return EXIT_FAILURE;
+        }
+        if (options->orbits)
+        {
+            auto settings = app.viewSettings();
+            settings.showOrbits = true;
+            app.setViewSettings(settings);
+        }
+        app.setRunning(options->run);
+
+        int frameCount = 0;
+        while (!glfwWindowShouldClose(window.get()) && !app.wantsToQuit())
+        {
+            glfwPollEvents();
+            if (glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) != 0)
+            {
+                ImGui_ImplGlfw_Sleep(10);
+                continue;
+            }
+
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
+            app.frame();
+            ImGui::Render();
+
+            int width = 0, height = 0;
+            glfwGetFramebufferSize(window.get(), &width, &height);
+            glViewport(0, 0, width, height);
+            glClearColor(0.05f, 0.05f, 0.07f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+            app.afterRender(width, height, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+            if (options->screenshot && ++frameCount >= options->frames)
+            {
+                if (auto error = rgui::writePng(*options->screenshot, { 0, 0, width, height }, height))
+                    std::println(stderr, "{}", *error);
+                break;
+            }
+            glfwSwapBuffers(window.get());
+        }
+    }
+
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    return EXIT_SUCCESS;
+}
