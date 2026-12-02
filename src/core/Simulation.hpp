@@ -60,6 +60,15 @@ public:
     // Load the last snapshot of a REBOUND binary file / Simulationarchive.
     static std::expected<Loaded, std::string> loadFromFile(std::filesystem::path const& path);
 
+    // Exact state in REBOUND's binary format: time, particles, integrator
+    // internals... Integrating a deserialized copy gives bit-identical results.
+    std::string serialize() const;
+    // Inverse of serialize(). Function pointers are not part of the binary
+    // format: the collision resolution is restored from `setup`, colors too
+    // (by name). Non fatal problems are appended to `notes`.
+    static std::expected<Simulation, std::string> deserialize(std::string_view data, SimulationSetup const& setup,
+        std::vector<std::string>& notes);
+
     Simulation(Simulation&&) noexcept = default;
     Simulation& operator=(Simulation&&) noexcept = default;
     ~Simulation() = default;
@@ -102,10 +111,24 @@ public:
     // Use the current energy and angular momentum as reference values (e.g.
     // after particles were removed by hand).
     void resetConservationReference();
+    struct ConservationReference
+    {
+        double energy = 0.0;
+        reb_vec3d angularMomentum {};
+    };
+    ConservationReference conservationReference() const { return { initialEnergy_, initialAngularMomentum_ }; }
+    void setConservationReference(ConservationReference const& reference)
+    {
+        initialEnergy_ = reference.energy;
+        initialAngularMomentum_ = reference.angularMomentum;
+    }
 
     std::string_view nameOf(std::size_t index) const;
     Color colorOf(std::size_t index) const;
     void setColor(std::size_t index, Color color);
+    // Colors of all named particles, including those removed by merges.
+    std::unordered_map<std::string, Color> const& colorsByName() const { return colorsByName_; }
+    void setColorByName(std::string const& name, Color color) { colorsByName_[name] = color; }
 
     // Messages REBOUND produced since the last call.
     std::vector<LogMessage> drainMessages();

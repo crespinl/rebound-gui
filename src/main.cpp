@@ -1,5 +1,6 @@
 #include "core/Presets.hpp"
 #include "gui/Application.hpp"
+#include "gui/FileDialog.hpp"
 #include "gui/FrameRecorder.hpp"
 
 #include <GLFW/glfw3.h>
@@ -15,6 +16,7 @@
 #include <print>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace
@@ -45,6 +47,8 @@ struct WindowDeleter
 
 struct Options
 {
+    std::optional<std::filesystem::path> file; // project or REBOUND file to open
+    std::optional<std::filesystem::path> saveProject;
     std::optional<std::size_t> preset;
     bool run = false;
     bool orbits = false;
@@ -55,7 +59,8 @@ struct Options
 
 void printUsage()
 {
-    std::println("Usage: rebound-gui [options]");
+    std::println("Usage: rebound-gui [options] [FILE]");
+    std::println("  FILE                 project (.rgproj) or REBOUND binary file to open");
     std::println("  --preset N           start with preset number N:");
     for (auto const [i, preset] : std::views::enumerate(rgui::presets()))
         std::println("                         {} = {}", i, preset.name);
@@ -64,6 +69,7 @@ void printUsage()
     std::println("  --speed X            simulated time per second (0 = as fast as possible)");
     std::println("  --screenshot FILE    save a PNG of the window after --frames frames and quit");
     std::println("  --frames N           number of frames before the screenshot (default 120)");
+    std::println("  --save-project FILE  save a project after --frames frames and quit");
 }
 
 std::optional<Options> parseOptions(std::span<char* const> args)
@@ -120,6 +126,14 @@ std::optional<Options> parseOptions(std::span<char* const> args)
         {
             options.screenshot = args[++i];
         }
+        else if (arg == "--save-project" && hasValue)
+        {
+            options.saveProject = args[++i];
+        }
+        else if (!arg.starts_with('-') && !options.file)
+        {
+            options.file = std::filesystem::path(arg);
+        }
         else
         {
             return std::nullopt;
@@ -174,6 +188,7 @@ int main(int argc, char** argv)
 
     ImGui_ImplGlfw_InitForOpenGL(window.get(), true);
     ImGui_ImplOpenGL3_Init(glslVersion);
+    rgui::fileDialog::initialize(window.get());
 
     {
         rgui::Application app;
@@ -188,13 +203,28 @@ int main(int argc, char** argv)
             settings.showOrbits = true;
             app.setViewSettings(settings);
         }
+        if (options->file && !app.openFile(*options->file))
+            std::println(stderr, "Cannot open {}", options->file->string());
         if (options->speed)
             app.setSpeed(*options->speed);
         app.setRunning(options->run);
 
         int frameCount = 0;
-        while (!glfwWindowShouldClose(window.get()) && !app.wantsToQuit())
+        std::string title;
+        bool const scripted = options->screenshot || options->saveProject;
+        while (!app.wantsToQuit())
         {
+            if (glfwWindowShouldClose(window.get()))
+            {
+                // The application asks about unsaved changes first.
+                glfwSetWindowShouldClose(window.get(), GLFW_FALSE);
+                app.requestQuit();
+            }
+            if (auto newTitle = app.windowTitle(); newTitle != title)
+            {
+                title = std::move(newTitle);
+                glfwSetWindowTitle(window.get(), title.c_str());
+            }
             glfwPollEvents();
             if (glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) != 0)
             {
@@ -216,16 +246,22 @@ int main(int argc, char** argv)
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
             app.afterRender(width, height, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
-            if (options->screenshot && ++frameCount >= options->frames)
+            if (scripted && ++frameCount >= options->frames)
             {
-                if (auto error = rgui::writePng(*options->screenshot, { 0, 0, width, height }, height))
-                    std::println(stderr, "{}", *error);
+                if (options->screenshot)
+                {
+                    if (auto error = rgui::writePng(*options->screenshot, { 0, 0, width, height }, height))
+                        std::println(stderr, "{}", *error);
+                }
+                if (options->saveProject && !app.saveProjectTo(*options->saveProject))
+                    std::println(stderr, "Cannot save {}", options->saveProject->string());
                 break;
             }
             glfwSwapBuffers(window.get());
         }
     }
 
+    rgui::fileDialog::shutdown();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

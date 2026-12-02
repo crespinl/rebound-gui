@@ -3,6 +3,7 @@
 #include "gui/Camera.hpp"
 
 #include <imgui.h>
+#include <nlohmann/json_fwd.hpp>
 
 #include <cstddef>
 #include <deque>
@@ -80,6 +81,12 @@ public:
 
     void follow(std::size_t index);
     void setFrameCenter(FrameCenter center);
+
+    // Display settings, camera, reference frame and trails, for project files.
+    nlohmann::json saveState() const;
+    // Missing keys keep their current value. Trails are restored only if
+    // they match the number of particles of `simulation`.
+    void loadState(nlohmann::json const& state, Simulation const* simulation);
 
     // Last canvas rectangle in ImGui (logical pixel) coordinates.
     ImVec2 canvasMin() const { return canvasMin_; }

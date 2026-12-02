@@ -101,6 +101,46 @@ void applyPhysics(reb_simulation& r, SimulationSetup const& setup)
     }
 }
 
+// Function pointers are not saved in REBOUND binary files.
+void restoreFunctionPointers(reb_simulation& r, SimulationSetup const& setup)
+{
+    if (r.collision == reb_simulation::REB_COLLISION_NONE)
+        return;
+    switch (setup.collisionResolution)
+    {
+    case CollisionResolution::Merge:
+        r.collision_resolve = reb_collision_resolve_merge;
+        break;
+    case CollisionResolution::HardSphere:
+        r.collision_resolve = reb_collision_resolve_hardsphere;
+        break;
+    case CollisionResolution::Halt:
+        r.collision_resolve = reb_collision_resolve_halt;
+        break;
+    }
+}
+
+// Messages of REBOUND's binary reader (same wording as the Python package).
+struct BinaryWarning
+{
+    int bit;
+    bool fatal;
+    std::string_view text;
+};
+constexpr std::array binaryWarnings {
+    BinaryWarning { 1, true, "cannot read the binary data" },
+    BinaryWarning { 2, false, "the state was saved with a different version of REBOUND; the format might have changed" },
+    BinaryWarning { 8, false, "the number of particles does not match the expected number (corrupted data?)" },
+    BinaryWarning { 16, true, "error while reading the binary data" },
+    BinaryWarning { 32, true, "snapshot index out of range" },
+    BinaryWarning { 64, true, "error while seeking in the binary data" },
+    BinaryWarning { 128, false, "unknown field (saved with a different version of REBOUND?)" },
+    BinaryWarning { 256, true, "the integrator is not supported by this version of REBOUND" },
+    BinaryWarning { 512, false, "the data seems corrupted; only the readable parts were loaded" },
+    BinaryWarning { 1024, true, "archives older than version 2 are not supported" },
+    // 4 (function pointers must be reset) is expected and handled.
+};
+
 std::optional<IntegratorSettings> readIntegrator(reb_simulation const& r)
 {
     if (!r.integrator.name)
@@ -338,6 +378,59 @@ std::expected<Simulation::Loaded, std::string> Simulation::loadFromFile(std::fil
         notes.push_back(std::move(message.text));
 
     return Loaded { std::move(simulation), std::move(setup), std::move(notes) };
+}
+
+std::string Simulation::serialize() const
+{
+    char* buffer = nullptr;
+    std::size_t size = 0;
+    // REBOUND does not modify the simulation, but its API is not const-correct.
+    reb_binarydata_simulation_to_stream(const_cast<reb_simulation*>(sim_.get()), &buffer, &size);
+    std::string data(buffer, size);
+    std::free(buffer);
+    return data;
+}
+
+std::expected<Simulation, std::string> Simulation::deserialize(std::string_view data, SimulationSetup const& setup,
+    std::vector<std::string>& notes)
+{
+    if (data.empty())
+        return std::unexpected("Empty REBOUND state");
+    // REBOUND reads through a FILE* opened on the buffer: it needs a mutable copy.
+    std::string buffer(data);
+    int warnings = 0;
+    std::unique_ptr<reb_simulationarchive, decltype(&reb_simulationarchive_free)> archive(
+        reb_simulationarchive_create_from_buffer_with_messages(buffer.data(), buffer.size(), &warnings),
+        &reb_simulationarchive_free);
+    Simulation simulation(reb_simulation_create());
+    if (archive && !(warnings & 1))
+        reb_simulation_init_from_simulationarchive_with_messages(&simulation.raw(), archive.get(), -1, &warnings);
+    for (auto const& warning : binaryWarnings)
+    {
+        if (!(warnings & warning.bit))
+            continue;
+        if (warning.fatal)
+            return std::unexpected(std::format("REBOUND state: {}", warning.text));
+        notes.emplace_back(std::format("REBOUND state: {}", warning.text));
+    }
+
+    auto& r = simulation.raw();
+    r.save_messages = 1;
+    restoreFunctionPointers(r, setup);
+    for (std::size_t i = 0; i < r.N; ++i)
+    {
+        auto const name = r.particles[i].name ? std::string(r.particles[i].name) : std::format("body{}", i);
+        if (!r.particles[i].name)
+            reb_particle_set_name(&r.particles[i], name.c_str());
+        simulation.colorsByName_[name] = defaultColor(i);
+    }
+    for (auto const& body : setup.bodies)
+        if (!body.name.empty())
+            simulation.colorsByName_[body.name] = body.color;
+    simulation.resetConservationReference();
+    for (auto& message : simulation.drainMessages())
+        notes.push_back(std::move(message.text));
+    return simulation;
 }
 
 void Simulation::resetConservationReference()

@@ -22,6 +22,16 @@ extern "C"
 
     // Version string defined in rebound.c, e.g. "5.2.3".
     extern char const* reb_version_str;
+
+    // Exported but declared in internal headers (binarydata.h, simulationarchive.h).
+    // Serializes the simulation to a malloc'ed buffer in REBOUND's binary format.
+    void reb_binarydata_simulation_to_stream(struct reb_simulation* r, char** bufp, size_t* sizep);
+    // Reads a binary file / Simulationarchive from memory. The buffer must outlive the archive.
+    // `warnings` receives a bit field of REB_BINARYDATA_ERROR_CODE values.
+    struct reb_simulationarchive* reb_simulationarchive_create_from_buffer_with_messages(char* buffer, size_t size,
+        int* warnings);
+    void reb_simulation_init_from_simulationarchive_with_messages(struct reb_simulation* r,
+        struct reb_simulationarchive* sa, int64_t snapshot, int* warnings);
 }
 
 #ifdef REBOUND_GUI_DEFINED_RESTRICT

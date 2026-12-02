@@ -1,6 +1,9 @@
 #include "gui/Viewport.hpp"
 
+#include "core/Project.hpp"
 #include "core/Simulation.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -117,6 +120,137 @@ void Viewport::setFrameCenter(FrameCenter center)
 {
     frameCenter = center;
     clearTrails(); // trails are stored relative to the frame origin
+}
+
+namespace
+{
+
+template<typename T>
+void read(nlohmann::json const& j, char const* key, T& value)
+{
+    if (auto const it = j.find(key); it != j.end() && !it->is_null())
+        it->get_to(value);
+}
+
+nlohmann::json vecToJson(glm::dvec3 const& v)
+{
+    return { v.x, v.y, v.z };
+}
+
+glm::dvec3 vecFromJson(nlohmann::json const& j)
+{
+    return { j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>() };
+}
+
+constexpr std::array frameCenterNames { "origin", "com", "particle" };
+constexpr std::array orbitPrimaryNames { "heliocentric", "jacobi" };
+
+template<typename E, std::size_t N>
+void readEnum(nlohmann::json const& j, char const* key, E& value, std::array<char const*, N> const& names)
+{
+    auto const it = j.find(key);
+    if (it == j.end() || !it->is_string())
+        return;
+    for (std::size_t i = 0; i < N; ++i)
+        if (it->get<std::string>() == names[i])
+            value = static_cast<E>(i);
+}
+
+} // namespace
+
+nlohmann::json Viewport::saveState() const
+{
+    nlohmann::json trails = nlohmann::json::array();
+    for (auto const& trail : trails_)
+    {
+        nlohmann::json points = nlohmann::json::array();
+        for (auto const& p : trail.points)
+            points.push_back(vecToJson(p));
+        trails.push_back({ { "points", std::move(points) }, { "lastSample", trail.lastSample },
+            { "lastDirection", vecToJson(trail.lastDirection) }, { "turnRate", trail.turnRate } });
+    }
+    return {
+        { "settings",
+            {
+                { "showTrails", settings.showTrails },
+                { "trailsForTestParticles", settings.trailsForTestParticles },
+                { "trailOrbits", jsonFloat(settings.trailOrbits) },
+                { "pointsPerOrbit", settings.pointsPerOrbit },
+                { "showOrbits", settings.showOrbits },
+                { "orbitPrimary", orbitPrimaryNames[static_cast<std::size_t>(settings.orbitPrimary)] },
+                { "showGrid", settings.showGrid },
+                { "showLabels", settings.showLabels },
+                { "showAxes", settings.showAxes },
+                { "pointSize", jsonFloat(settings.pointSize) },
+                { "radiusScale", jsonFloat(settings.radiusScale) },
+            } },
+        { "camera",
+            {
+                { "target", vecToJson(camera_.target) },
+                { "distance", camera_.distance },
+                { "yaw", camera_.yaw },
+                { "pitch", camera_.pitch },
+                { "fovY", camera_.fovY },
+                { "orthographic", camera_.orthographic },
+            } },
+        { "frameCenter", frameCenterNames[static_cast<std::size_t>(frameCenter)] },
+        { "followedParticle", followedParticle },
+        { "trails", std::move(trails) },
+    };
+}
+
+void Viewport::loadState(nlohmann::json const& state, Simulation const* simulation)
+{
+    if (auto const it = state.find("settings"); it != state.end())
+    {
+        auto const& s = *it;
+        read(s, "showTrails", settings.showTrails);
+        read(s, "trailsForTestParticles", settings.trailsForTestParticles);
+        read(s, "trailOrbits", settings.trailOrbits);
+        read(s, "pointsPerOrbit", settings.pointsPerOrbit);
+        read(s, "showOrbits", settings.showOrbits);
+        readEnum(s, "orbitPrimary", settings.orbitPrimary, orbitPrimaryNames);
+        read(s, "showGrid", settings.showGrid);
+        read(s, "showLabels", settings.showLabels);
+        read(s, "showAxes", settings.showAxes);
+        read(s, "pointSize", settings.pointSize);
+        read(s, "radiusScale", settings.radiusScale);
+    }
+    if (auto const it = state.find("camera"); it != state.end())
+    {
+        auto const& c = *it;
+        if (auto const target = c.find("target"); target != c.end())
+            camera_.target = vecFromJson(*target);
+        read(c, "distance", camera_.distance);
+        read(c, "yaw", camera_.yaw);
+        read(c, "pitch", camera_.pitch);
+        read(c, "fovY", camera_.fovY);
+        read(c, "orthographic", camera_.orthographic);
+    }
+    readEnum(state, "frameCenter", frameCenter, frameCenterNames);
+    read(state, "followedParticle", followedParticle);
+    std::size_t const count = simulation ? simulation->size() : 0;
+    if (frameCenter == FrameCenter::Particle && followedParticle >= count)
+        frameCenter = FrameCenter::CenterOfMass;
+
+    clearTrails();
+    if (auto const it = state.find("trails"); it != state.end() && it->is_array() && it->size() == count)
+    {
+        trails_.resize(count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            auto const& t = (*it)[i];
+            auto& trail = trails_[i];
+            for (auto const& p : t.at("points"))
+                trail.points.push_back(vecFromJson(p));
+            read(t, "lastSample", trail.lastSample);
+            if (auto const direction = t.find("lastDirection"); direction != t.end())
+                trail.lastDirection = vecFromJson(*direction);
+            read(t, "turnRate", trail.turnRate);
+        }
+    }
+    if (simulation)
+        recordTrails(*simulation);
 }
 
 void Viewport::clearTrails()

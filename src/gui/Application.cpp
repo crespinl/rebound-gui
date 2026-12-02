@@ -2,6 +2,8 @@
 
 #include "core/CodeExport.hpp"
 #include "core/Presets.hpp"
+#include "core/Project.hpp"
+#include "gui/FileDialog.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h> // DockBuilder API
@@ -14,6 +16,7 @@
 #include <fstream>
 #include <limits>
 #include <numbers>
+#include <ranges>
 
 namespace rgui
 {
@@ -56,6 +59,7 @@ void textWrappedColored(ImVec4 const& color, std::string_view text)
 Application::Application()
 {
     loadSetup(presets().front().make());
+    markSaved();
 }
 
 bool Application::loadPreset(std::size_t index)
@@ -65,6 +69,8 @@ bool Application::loadPreset(std::size_t index)
         return false;
     setupPanel_.presetIndex = static_cast<int>(index);
     loadSetup(list[index].make());
+    projectPath_.reset();
+    markSaved();
     return true;
 }
 
@@ -94,20 +100,7 @@ void Application::rebuildSimulation()
         return;
     }
     buildError_.clear();
-
-    if (csv_.isOpen())
-    {
-        csv_.close();
-        log(LogMessage::Level::Info, "CSV recording stopped (simulation was reset).");
-    }
-    if (frames_.isRecording())
-    {
-        frames_.stop();
-        log(LogMessage::Level::Info, "Frame recording stopped (simulation was reset).");
-    }
-    pendingFrameTarget_.reset();
-    playbackClock_.reset();
-
+    stopRecordings();
     simulation_ = std::move(*result);
     appliedSetup_ = setup_;
     viewport_.clearTrails();
@@ -116,6 +109,39 @@ void Application::rebuildSimulation()
     if (viewport_.followedParticle >= simulation_->size())
         viewport_.setFrameCenter(FrameCenter::CenterOfMass);
     viewport_.recordTrails(*simulation_);
+    resetDiagnostics();
+    collectMessages();
+}
+
+void Application::stopRecordings()
+{
+    if (csv_.isOpen())
+    {
+        csv_.close();
+        log(LogMessage::Level::Info, "CSV recording stopped (simulation was replaced).");
+    }
+    if (frames_.isRecording())
+    {
+        frames_.stop();
+        log(LogMessage::Level::Info, "Frame recording stopped (simulation was replaced).");
+    }
+    pendingFrameTarget_.reset();
+    playbackClock_.reset();
+}
+
+void Application::adoptSimulation(Simulation simulation, SimulationSetup setup, SimulationSetup appliedSetup)
+{
+    running_ = false;
+    stopRecordings();
+    setup_ = std::move(setup);
+    appliedSetup_ = std::move(appliedSetup);
+    simulation_ = std::move(simulation);
+    buildError_.clear();
+    setupPanel_.selectedBody.reset();
+    viewport_.selected.reset();
+    viewport_.setFrameCenter(FrameCenter::CenterOfMass);
+    viewport_.recordTrails(*simulation_);
+    viewport_.frameAll(*simulation_);
     resetDiagnostics();
     collectMessages();
 }
@@ -131,7 +157,9 @@ void Application::advance()
     auto& sim = *simulation_;
     auto const& io = ImGui::GetIO();
     double const t0 = sim.time();
-    double const realDt = std::max(static_cast<double>(io.DeltaTime), 1e-4);
+    // Capped: after a long frame (e.g. a file dialog was open), the simulation
+    // does not try to catch up.
+    double const realDt = std::clamp(static_cast<double>(io.DeltaTime), 1e-4, 0.1);
 
     double target = 0.0;
     std::chrono::duration<double> budget = 15ms; // keeps the interface at ~60 fps
@@ -361,6 +389,8 @@ void Application::frame()
     drawCodeWindow();
     drawLogWindow();
     drawAboutWindow();
+    drawUnsavedChangesPopup();
+    drawPathPopup();
     if (showImGuiDemo_)
         ImGui::ShowDemoWindow(&showImGuiDemo_);
 
@@ -433,15 +463,26 @@ void Application::drawMenuBar()
     {
         if (ImGui::BeginMenu("New from preset"))
         {
-            for (auto const& preset : presets())
+            for (auto const [index, preset] : std::views::enumerate(presets()))
             {
                 if (ImGui::MenuItem(preset.name.data()))
-                    loadSetup(preset.make());
+                    runAfterSaveCheck(PendingAction::NewFromPreset, static_cast<std::size_t>(index));
                 ImGui::SetItemTooltip("%s", preset.description.data());
             }
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Open / save REBOUND files..."))
+        ImGui::Separator();
+        if (ImGui::MenuItem("Open...", "Ctrl+O"))
+            runAfterSaveCheck(PendingAction::Open);
+        ImGui::SetItemTooltip("Open a project (.%s) or a REBOUND binary file.", projectExtension.data());
+        if (ImGui::MenuItem("Save project", "Ctrl+S"))
+            saveProject();
+        if (ImGui::MenuItem("Save project as...", "Ctrl+Shift+S"))
+            saveProjectAs();
+        ImGui::SetItemTooltip("Projects keep the setup, the exact state of the simulation (it continues bit for "
+                              "bit), the view and the export settings.");
+        ImGui::Separator();
+        if (ImGui::MenuItem("REBOUND files, CSV, video..."))
             ImGui::SetWindowFocus("Export");
         if (ImGui::MenuItem("Export as Python..."))
         {
@@ -457,7 +498,7 @@ void Application::drawMenuBar()
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Quit", "Ctrl+Q"))
-            quitRequested_ = true;
+            requestQuit();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Simulation"))
@@ -493,7 +534,13 @@ void Application::drawMenuBar()
         ImGui::EndMenu();
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Q))
-        quitRequested_ = true;
+        requestQuit();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O))
+        runAfterSaveCheck(PendingAction::Open);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+        saveProject();
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S))
+        saveProjectAs();
     ImGui::EndMainMenuBar();
 }
 
@@ -876,6 +923,7 @@ void Application::drawExportPanel()
             ImGui::TextWrapped("Native REBOUND binary format: can be opened by the REBOUND Python and C libraries "
                                "(rebound.Simulation(\"file.bin\")).");
             ImGui::InputText("File", &binaryPath_);
+            browseButton("##browseBinary", binaryPath_, BrowseMode::Save, "REBOUND binary", "bin");
             ImGui::BeginDisabled(!simulation_);
             if (ImGui::Button("Save (overwrite)") && simulation_)
                 reportResult(simulation_->saveSnapshot(binaryPath_, true), std::format("Saved {}", binaryPath_));
@@ -886,37 +934,21 @@ void Application::drawExportPanel()
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (ImGui::Button("Open"))
+                openReboundFile(binaryPath_);
+            ImGui::SetItemTooltip("Loads the last snapshot of the file above. The setup becomes the loaded state.");
+            if (fileDialog::available())
             {
-                auto loaded = Simulation::loadFromFile(binaryPath_);
-                if (!loaded)
+                ImGui::SameLine();
+                if (ImGui::Button("Open..."))
                 {
-                    log(LogMessage::Level::Error, loaded.error());
-                }
-                else
-                {
-                    running_ = false;
-                    csv_.close();
-                    frames_.stop();
-                    setup_ = loaded->setup;
-                    appliedSetup_ = loaded->setup;
-                    simulation_ = std::move(loaded->simulation);
-                    buildError_.clear();
-                    setupPanel_.selectedBody.reset();
-                    viewport_.selected.reset();
-                    viewport_.setFrameCenter(FrameCenter::CenterOfMass);
-                    viewport_.recordTrails(*simulation_);
-                    viewport_.frameAll(*simulation_);
-                    resetDiagnostics();
-                    for (auto& note : loaded->notes)
-                        log(LogMessage::Level::Warning, std::move(note));
-                    log(LogMessage::Level::Info,
-                        std::format("Opened {} (t = {}, N = {})", binaryPath_, simulation_->time(), simulation_->size()));
+                    if (browseButton(nullptr, binaryPath_, BrowseMode::Open, "REBOUND binary", "bin,sa"))
+                        openReboundFile(binaryPath_);
                 }
             }
-            ImGui::SetItemTooltip("Loads the last snapshot. The setup becomes the loaded state.");
 
             ImGui::SeparatorText("Simulationarchive (periodic snapshots)");
             ImGui::InputText("Archive file", &archivePath_);
+            browseButton("##browseArchive", archivePath_, BrowseMode::Save, "Simulationarchive", "bin,sa");
             inputDoubleUnit("Interval##archive", archiveInterval_, timeUnit());
             if (simulation_ && simulation_->isArchiving())
             {
@@ -943,6 +975,7 @@ void Application::drawExportPanel()
             ImGui::TextWrapped("One row per particle and output time: t, index, name, m, r, x, y, z, vx, vy, vz "
                                "and optionally heliocentric orbital elements.");
             ImGui::InputText("File##csv", &csvPath_);
+            browseButton("##browseCsv", csvPath_, BrowseMode::Save, "CSV", "csv");
             ImGui::Checkbox("Orbital elements", &csvOrbitalElements_);
             ImGui::BeginDisabled(!simulation_);
             if (ImGui::Button("Write current state") && simulation_)
@@ -999,6 +1032,7 @@ void Application::drawExportPanel()
         if (ImGui::BeginTabItem("Images / video"))
         {
             ImGui::InputText("Screenshot", &screenshotPath_);
+            browseButton("##browseScreenshot", screenshotPath_, BrowseMode::Save, "PNG image", "png");
             if (ImGui::Button("Save screenshot"))
             {
                 frames_.requestScreenshot(screenshotPath_);
@@ -1007,6 +1041,7 @@ void Application::drawExportPanel()
 
             ImGui::SeparatorText("Frame sequence");
             ImGui::InputText("Directory", &framesDirectory_);
+            browseButton("##browseFrames", framesDirectory_, BrowseMode::Folder);
             inputDoubleUnit("Time per frame", simTimePerFrame_, timeUnit());
             ImGui::SetItemTooltip("Simulated time between two frames, so that the video is smooth whatever the "
                                   "computation speed.");
@@ -1086,7 +1121,12 @@ void Application::drawCodeWindow()
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
     ImGui::InputText("##codePath", &codePath_);
     ImGui::SameLine();
-    if (ImGui::Button("Save"))
+    bool const python = codeLanguage_ == 0;
+    // Choosing a file in the dialog saves directly.
+    bool const browsed = browseButton("##browseCode", codePath_, BrowseMode::Save,
+        python ? "Python script" : "C source", python ? "py" : "c");
+    ImGui::SameLine();
+    if (ImGui::Button("Save") || browsed)
     {
         std::ofstream file(codePath_);
         file << code_;

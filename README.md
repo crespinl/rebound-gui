@@ -7,7 +7,9 @@ equivalent REBOUND Python/C code.
 ## Building
 
 Requirements: CMake ≥ 3.24, a C++23 compiler (GCC 14+, Clang 18+, MSVC 17.10+), OpenGL, and on Linux the
-X11/Wayland development headers needed by GLFW.
+X11/Wayland development headers needed by GLFW. Native file dialogs on Linux need the D-Bus development
+files (`libdbus-1-dev`, the dialogs then come from xdg-desktop-portal: KDE, GNOME...) or GTK 3
+(`libgtk-3-dev`); without them, or with `-DREBOUND_GUI_FILE_DIALOGS=OFF`, paths are typed in the interface.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -17,7 +19,8 @@ ctest --test-dir build      # core tests
 ```
 
 All dependencies are downloaded by CMake's `FetchContent` (pinned versions, SHA256 checked):
-REBOUND 5.2.3, GLFW 3.5.1, Dear ImGui 1.93.1 (docking), GLM 1.0.3, stb (PNG writing).
+REBOUND 5.2.3, GLFW 3.5.1, Dear ImGui 1.93.1 (docking), GLM 1.0.3, stb (PNG writing), nlohmann/json
+3.12.0 (project files), nativefiledialog-extended 1.4.1 (file dialogs).
 
 ## Features (v0.1)
 
@@ -33,6 +36,12 @@ REBOUND 5.2.3, GLFW 3.5.1, Dear ImGui 1.93.1 (docking), GLM 1.0.3, stb (PNG writ
   center of mass or any particle, fading trails, osculating orbits, labels, grid and scale bar. Click to
   select, double-click to follow.
 - **Diagnostics**: relative energy and angular momentum errors over time, REBOUND warnings in the log.
+- **Projects** (`.rgproj`, File > Open / Save project, Ctrl+O / Ctrl+S): everything needed to resume a
+  session. The exact state of the simulation is stored in REBOUND's binary format, so a reopened
+  simulation continues bit for bit; the project also keeps the edited and applied setups, the energy and
+  angular momentum references (the error diagnostics stay relative to t = 0), colors, the camera and view
+  settings, trails, the diagnostics history, playback and export settings. Unsaved changes are detected
+  before quitting or opening another file.
 - **Export**:
   - REBOUND binary snapshots and Simulationarchives (readable by `rebound.Simulation("file.bin")`), and
     opening of REBOUND binary files;
@@ -42,14 +51,38 @@ REBOUND 5.2.3, GLFW 3.5.1, Dear ImGui 1.93.1 (docking), GLM 1.0.3, stb (PNG writ
   - screenshots and PNG frame sequences at a fixed simulated time per frame (turn into a video with the
     `ffmpeg` command shown in the interface).
 
-Command line options (`rebound-gui --help`): `--preset N`, `--run`, `--orbits`,
-`--screenshot FILE --frames N` (render N frames, save the window and quit).
+Command line options (`rebound-gui --help`): `rebound-gui FILE` opens a project or a REBOUND file,
+`--preset N`, `--run`, `--orbits`, `--speed X`, `--screenshot FILE` / `--save-project FILE` with
+`--frames N` (render N frames, save the window / the project and quit).
+
+## Project file format
+
+A project is a JSON document (format version 1):
+
+```jsonc
+{
+  "format": "rebound-gui project", "version": 1,
+  "application": "rebound-gui 0.1.0", "reboundVersion": "5.2.3",
+  "setup": { ... },        // initial conditions being edited (angles in radians)
+  "appliedSetup": { ... }, // initial conditions the saved simulation was built from
+  "state": {
+    "rebound": "UkVCT1VO...", // base64 of the REBOUND binary snapshot
+    "reference": { "energy": ..., "angularMomentum": [...] },
+    "colors": { "Sun": [1, 0.85, 0.3], ... }
+  },
+  "gui": { "view": ..., "playback": ..., "diagnostics": ..., "export": ... }
+}
+```
+
+Missing keys take their default value, so the files stay easy to write by hand or with a script. The
+state can be read without the GUI, e.g. in Python:
+`rebound.Simulation(base64.b64decode(json.load(open("p.rgproj"))["state"]["rebound"]))`.
 
 ## Layout
 
 ```
-src/core/   GUI independent: setup model, REBOUND wrapper, presets, code and data export
-src/gui/    Dear ImGui interface: application, panels, viewport/camera, frame recorder
+src/core/   GUI independent: setup model, REBOUND wrapper, presets, project files, code and data export
+src/gui/    Dear ImGui interface: application, panels, viewport/camera, frame recorder, file dialogs
 tests/      tests of the core library
 cmake/      dependency management (FetchContent)
 ```
@@ -62,4 +95,5 @@ cmake/      dependency management (FetchContent)
 - Playback batches steps with `reb_simulation_steps`; it never shortens timesteps, so symplectic
   integrators keep their properties. Only outputs (CSV, stop time) use REBOUND's exact finish time.
 - REBOUND files do not store function pointers: after opening a file with collisions, the collision
-  resolution is set to "merge" (a note is written in the log).
+  resolution is set to "merge" (a note is written in the log). Projects store it in their setup and
+  restore it.

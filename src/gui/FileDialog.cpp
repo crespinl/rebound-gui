@@ -1,0 +1,201 @@
+#include "gui/FileDialog.hpp"
+
+#ifdef REBOUND_GUI_HAS_NFD
+#    if defined(_WIN32)
+#        define GLFW_EXPOSE_NATIVE_WIN32
+#    elif defined(__APPLE__)
+#        define GLFW_EXPOSE_NATIVE_COCOA
+#    else
+#        define GLFW_EXPOSE_NATIVE_X11
+#        if defined(NFD_WAYLAND) || __has_include(<wayland-client.h>)
+#            define GLFW_EXPOSE_NATIVE_WAYLAND
+#        endif
+#    endif
+#    include <GLFW/glfw3.h>
+#    include <nfd.h>
+#    include <nfd_glfw3.h>
+#endif
+
+#include <format>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace rgui::fileDialog
+{
+
+#ifdef REBOUND_GUI_HAS_NFD
+
+namespace
+{
+
+GLFWwindow* window_ = nullptr;
+bool initialized_ = false;
+
+struct PathDeleter
+{
+    void operator()(nfdu8char_t* path) const { NFD_FreePathU8(path); }
+};
+
+std::string u8(std::filesystem::path const& path)
+{
+    auto const text = path.u8string();
+    return { text.begin(), text.end() };
+}
+
+std::filesystem::path fromU8(char const* text)
+{
+    std::u8string const u8text(reinterpret_cast<char8_t const*>(text));
+    return std::filesystem::path(u8text);
+}
+
+// Directory to start in: the given one, the parent of the given file, or the
+// current directory.
+std::string startDirectory(std::filesystem::path const& path)
+{
+    std::error_code ec;
+    auto absolute = std::filesystem::absolute(path.empty() ? std::filesystem::current_path(ec) : path, ec);
+    if (ec)
+        return {};
+    if (!std::filesystem::is_directory(absolute, ec))
+        absolute = absolute.parent_path();
+    return std::filesystem::is_directory(absolute, ec) ? u8(absolute) : std::string {};
+}
+
+nfdwindowhandle_t parentWindow()
+{
+    nfdwindowhandle_t handle {};
+    if (window_ && !NFD_GetNativeWindowFromGLFWWindow(window_, &handle))
+        handle = {};
+    return handle;
+}
+
+std::vector<nfdu8filteritem_t> toNfd(std::span<Filter const> filters)
+{
+    std::vector<nfdu8filteritem_t> items;
+    for (auto const& filter : filters)
+        items.push_back({ filter.name, filter.spec });
+    return items;
+}
+
+Result finish(nfdresult_t result, nfdu8char_t* raw)
+{
+    std::unique_ptr<nfdu8char_t, PathDeleter> path(raw);
+    switch (result)
+    {
+    case NFD_OKAY:
+        return fromU8(path.get());
+    case NFD_CANCEL:
+        return std::nullopt;
+    default:
+        break;
+    }
+    char const* error = NFD_GetError();
+    auto message = std::format("File dialog error: {}", error ? error : "unknown error");
+    NFD_ClearError();
+    return std::unexpected(std::move(message));
+}
+
+} // namespace
+
+void initialize(GLFWwindow* window)
+{
+    if (initialized_)
+        return;
+    window_ = window;
+    NFD_SetDisplayPropertiesFromGLFW(); // Wayland needs the display before NFD_Init
+    initialized_ = NFD_Init() == NFD_OKAY;
+}
+
+void shutdown()
+{
+    if (initialized_)
+        NFD_Quit();
+    initialized_ = false;
+    window_ = nullptr;
+}
+
+bool available()
+{
+    return initialized_;
+}
+
+Result open(std::string_view title, std::span<Filter const> filters, std::filesystem::path const& start)
+{
+    if (!initialized_)
+        return std::unexpected("File dialogs are not available");
+    auto const items = toNfd(filters);
+    auto const directory = startDirectory(start);
+    std::string const titleText(title);
+    nfdopendialogu8args_t args {};
+    args.filterList = items.data();
+    args.filterCount = static_cast<nfdfiltersize_t>(items.size());
+    args.defaultPath = directory.empty() ? nullptr : directory.c_str();
+    args.parentWindow = parentWindow();
+    args.title = titleText.c_str();
+    nfdu8char_t* path = nullptr;
+    auto const result = NFD_OpenDialogU8_With(&path, &args);
+    return finish(result, path);
+}
+
+Result save(std::string_view title, std::span<Filter const> filters, std::filesystem::path const& suggested)
+{
+    if (!initialized_)
+        return std::unexpected("File dialogs are not available");
+    auto const items = toNfd(filters);
+    std::error_code ec;
+    bool const isDirectory = !suggested.empty() && std::filesystem::is_directory(suggested, ec);
+    auto const directory = startDirectory(suggested);
+    auto const name = isDirectory || suggested.empty() ? std::string {} : u8(suggested.filename());
+    std::string const titleText(title);
+    nfdsavedialogu8args_t args {};
+    args.filterList = items.data();
+    args.filterCount = static_cast<nfdfiltersize_t>(items.size());
+    args.defaultPath = directory.empty() ? nullptr : directory.c_str();
+    args.defaultName = name.empty() ? nullptr : name.c_str();
+    args.parentWindow = parentWindow();
+    args.title = titleText.c_str();
+    nfdu8char_t* path = nullptr;
+    auto const result = NFD_SaveDialogU8_With(&path, &args);
+    return finish(result, path);
+}
+
+Result pickFolder(std::string_view title, std::filesystem::path const& start)
+{
+    if (!initialized_)
+        return std::unexpected("File dialogs are not available");
+    auto const directory = startDirectory(start);
+    std::string const titleText(title);
+    nfdpickfolderu8args_t args {};
+    args.defaultPath = directory.empty() ? nullptr : directory.c_str();
+    args.parentWindow = parentWindow();
+    args.title = titleText.c_str();
+    nfdu8char_t* path = nullptr;
+    auto const result = NFD_PickFolderU8_With(&path, &args);
+    return finish(result, path);
+}
+
+#else // no native dialogs
+
+void initialize(GLFWwindow*) { }
+void shutdown() { }
+bool available()
+{
+    return false;
+}
+Result open(std::string_view, std::span<Filter const>, std::filesystem::path const&)
+{
+    return std::unexpected("File dialogs are not available");
+}
+Result save(std::string_view, std::span<Filter const>, std::filesystem::path const&)
+{
+    return std::unexpected("File dialogs are not available");
+}
+Result pickFolder(std::string_view, std::filesystem::path const&)
+{
+    return std::unexpected("File dialogs are not available");
+}
+
+#endif
+
+} // namespace rgui::fileDialog

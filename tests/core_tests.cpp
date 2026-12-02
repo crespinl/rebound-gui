@@ -1,12 +1,15 @@
 // Minimal self-contained tests for the core library (no GUI involved).
 
+#include "core/Base64.hpp"
 #include "core/CodeExport.hpp"
 #include "core/DataExport.hpp"
 #include "core/Presets.hpp"
+#include "core/Project.hpp"
 #include "core/Simulation.hpp"
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -210,6 +213,137 @@ void csvRecording()
 
 } // namespace
 
+void base64RoundTrip()
+{
+    std::string binary;
+    for (int i = 0; i < 1000; ++i)
+        binary += static_cast<char>(i * 37 % 256);
+    for (std::size_t length : { 0, 1, 2, 3, 4, 5, 999, 1000 })
+    {
+        auto const data = binary.substr(0, length);
+        auto const decoded = base64Decode(base64Encode(data));
+        check(decoded && *decoded == data, std::format("base64 round trip, {} bytes", length));
+    }
+    check(base64Encode("foob") == "Zm9vYg==", "base64 reference value");
+    check(!base64Decode("Zm9v!"), "invalid character rejected");
+    check(!base64Decode("Zm9vYg==Zm9v"), "data after padding rejected");
+}
+
+void setupJsonRoundTrip()
+{
+    for (auto const& preset : presets())
+    {
+        auto setup = preset.make();
+        if (!setup.bodies.empty())
+        {
+            // Exercise every field, including the ones presets leave at their default.
+            setup.bodies.front().primary = 0;
+            setup.bodies.back().anomalyType = AnomalyType::Mean;
+        }
+        setup.integrator.ias15AdaptiveMode = Ias15AdaptiveMode::Aarseth85;
+        setup.collisionResolution = CollisionResolution::HardSphere;
+        nlohmann::json const j = setup;
+        // Through text, as in a file.
+        auto const back = nlohmann::json::parse(j.dump()).get<SimulationSetup>();
+        check(back == setup, std::format("setup JSON round trip: {}", preset.name));
+    }
+    // Older files with missing keys load with defaults.
+    auto const partial = nlohmann::json::parse(R"({"title": "x", "bodies": [{"mass": 1}]})").get<SimulationSetup>();
+    check(partial.title == "x" && partial.bodies.size() == 1 && partial.bodies[0].mass == 1.0
+            && partial.integrator == IntegratorSettings {},
+        "missing keys keep their defaults");
+}
+
+bool sameParticles(Simulation const& a, Simulation const& b)
+{
+    if (a.size() != b.size() || a.time() != b.time())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        auto const& p = a.particles()[i];
+        auto const& q = b.particles()[i];
+        double const pv[] { p.x, p.y, p.z, p.vx, p.vy, p.vz, p.m, p.r };
+        double const qv[] { q.x, q.y, q.z, q.vx, q.vy, q.vz, q.m, q.r };
+        if (std::memcmp(pv, qv, sizeof pv) != 0)
+            return false;
+    }
+    return true;
+}
+
+// Saving a project and loading it again must give a simulation that continues
+// bit for bit like the original one, for every integrator used by the presets.
+void projectRoundTrip()
+{
+    auto const path = tempPath("project.rgproj");
+    for (auto const& preset : presets())
+    {
+        auto const setup = preset.make();
+        if (setup.bodies.empty())
+            continue;
+        auto original = Simulation::create(setup);
+        check(original.has_value(), "preset builds");
+        if (!original)
+            continue;
+        original->step(50);
+        original->setColor(0, { 0.25f, 0.5f, 0.75f });
+
+        Project project;
+        project.setup = setup;
+        project.setup.title = "edited setup";
+        project.appliedSetup = setup;
+        project.capture(*original);
+        project.gui = { { "anything", 42 } };
+        auto const saved = saveProject(path, project);
+        check(saved.has_value(), "project saved");
+
+        std::vector<std::string> notes;
+        auto const loaded = loadProject(path, notes);
+        check(loaded.has_value(), std::format("project loaded: {}", preset.name));
+        if (!loaded)
+            continue;
+        check(notes.empty(), std::format("no warnings: {}", preset.name));
+        check(loaded->setup == project.setup && loaded->appliedSetup == project.appliedSetup, "setups restored");
+        check(loaded->gui == project.gui, "gui state restored");
+        auto copy = loaded->restore(notes);
+        check(copy.has_value(), std::format("simulation restored: {}", preset.name));
+        if (!copy)
+            continue;
+        check(sameParticles(*original, *copy), std::format("same state: {}", preset.name));
+        check(copy->colorOf(0) == Color { 0.25f, 0.5f, 0.75f }, "colors restored");
+        check(copy->initialEnergy() == original->initialEnergy(), "energy reference restored");
+        check(copy->relativeEnergyError() == original->relativeEnergyError(), "same energy error");
+        check(copy->raw().collision_resolve == original->raw().collision_resolve, "collision resolution restored");
+        check(copy->raw().N_active == original->raw().N_active, "active particles restored");
+
+        original->step(200);
+        copy->step(200);
+        check(sameParticles(*original, *copy), std::format("integration continues bit for bit: {}", preset.name));
+    }
+    std::filesystem::remove(path);
+}
+
+void invalidProjects()
+{
+    std::vector<std::string> notes;
+    check(!projectFromJson(nlohmann::json::parse(R"({"hello": 1})"), notes), "foreign JSON rejected");
+    auto const bad = nlohmann::json::parse(
+        R"({"format": "rebound-gui project", "version": 1, "state": {"rebound": "not base64 !"}})");
+    check(!projectFromJson(bad, notes), "invalid state rejected");
+    auto const badEnum = nlohmann::json::parse(
+        R"({"format": "rebound-gui project", "version": 1, "setup": {"integrator": {"type": "rk4"}}})");
+    auto const result = projectFromJson(badEnum, notes);
+    check(!result && result.error().find("rk4") != std::string::npos, "unknown integrator reported");
+    auto const path = tempPath("not-json.rgproj");
+    std::ofstream(path) << "REBOUND Binary File";
+    check(!loadProject(path, notes), "non JSON file rejected");
+    std::filesystem::remove(path);
+
+    // A newer format still loads, with a warning.
+    notes.clear();
+    auto const newer = nlohmann::json::parse(R"({"format": "rebound-gui project", "version": 99})");
+    check(projectFromJson(newer, notes).has_value() && notes.size() == 1, "newer format loads with a warning");
+}
+
 int main()
 {
     std::vector<std::pair<std::string_view, std::function<void()>>> const tests {
@@ -221,6 +355,10 @@ int main()
         { "code export", codeExport },
         { "save and load", saveAndLoad },
         { "csv recording", csvRecording },
+        { "base64", base64RoundTrip },
+        { "setup JSON round trip", setupJsonRoundTrip },
+        { "project round trip", projectRoundTrip },
+        { "invalid projects", invalidProjects },
     };
     for (auto const& [name, test] : tests)
     {

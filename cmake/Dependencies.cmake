@@ -53,7 +53,78 @@ FetchContent_Declare(stb
     URL_HASH SHA256=87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 
-FetchContent_MakeAvailable(rebound glfw imgui glm stb)
+# ---------------------------------------------------------------------------
+# nlohmann/json (project files)
+# ---------------------------------------------------------------------------
+set(JSON_Install OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+
+FetchContent_MakeAvailable(rebound glfw imgui glm stb nlohmann_json)
+
+# ---------------------------------------------------------------------------
+# Native file dialogs (nativefiledialog-extended). Windows and macOS use the
+# system dialogs. On Linux, the xdg-desktop-portal backend (needs the D-Bus
+# development files) gives the desktop's own dialog (KDE, GNOME...); GTK 3 is
+# the alternative. Without either, the GUI falls back to typed paths.
+# ---------------------------------------------------------------------------
+option(REBOUND_GUI_FILE_DIALOGS "Use native file dialogs" ON)
+set(REBOUND_GUI_HAS_NFD OFF)
+if(REBOUND_GUI_FILE_DIALOGS)
+    set(nfd_backend_available ON)
+    if(UNIX AND NOT APPLE)
+        find_package(PkgConfig)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(REBOUND_GUI_DBUS QUIET dbus-1)
+            pkg_check_modules(REBOUND_GUI_GTK3 QUIET gtk+-3.0)
+        endif()
+        if(REBOUND_GUI_DBUS_FOUND)
+            set(NFD_PORTAL ON CACHE BOOL "" FORCE)
+            message(STATUS "File dialogs: xdg-desktop-portal (D-Bus)")
+        elseif(REBOUND_GUI_GTK3_FOUND)
+            set(NFD_PORTAL OFF CACHE BOOL "" FORCE)
+            message(STATUS "File dialogs: GTK 3")
+        else()
+            set(nfd_backend_available OFF)
+            message(WARNING "Neither D-Bus (libdbus-1-dev) nor GTK 3 (libgtk-3-dev) development files were "
+                            "found: native file dialogs are disabled.")
+        endif()
+    endif()
+    if(nfd_backend_available)
+        set(NFD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(NFD_INSTALL OFF CACHE BOOL "" FORCE)
+        set(NFD_APPEND_EXTENSION ON CACHE BOOL "" FORCE)
+        set(nfd_patch "")
+        if(UNIX AND NOT APPLE)
+            # Wayland support (dialogs attached to our window) needs one protocol
+            # file from a git submodule that is not part of the release archive.
+            FetchContent_Declare(xdg_foreign_protocol
+                URL https://gitlab.freedesktop.org/wayland/wayland-protocols/-/raw/1.50/unstable/xdg-foreign/xdg-foreign-unstable-v1.xml
+                URL_HASH SHA256=bf5ea82077193a03b511e04f483a2a1bcf7f91e3e93bc550be4a69a74c0ad571
+                DOWNLOAD_NO_EXTRACT TRUE)
+            FetchContent_MakeAvailable(xdg_foreign_protocol)
+            pkg_check_modules(REBOUND_GUI_WAYLAND QUIET wayland-client)
+            find_program(REBOUND_GUI_WAYLAND_SCANNER wayland-scanner)
+            if(REBOUND_GUI_WAYLAND_FOUND AND REBOUND_GUI_WAYLAND_SCANNER)
+                set(NFD_WAYLAND ON CACHE BOOL "" FORCE)
+                set(nfd_patch PATCH_COMMAND ${CMAKE_COMMAND} -E copy
+                    ${xdg_foreign_protocol_SOURCE_DIR}/xdg-foreign-unstable-v1.xml
+                    <SOURCE_DIR>/3ps/wayland-protocols/unstable/xdg-foreign/xdg-foreign-unstable-v1.xml)
+            else()
+                set(NFD_WAYLAND OFF CACHE BOOL "" FORCE)
+            endif()
+        endif()
+        FetchContent_Declare(nfd
+            URL https://github.com/btzy/nativefiledialog-extended/archive/refs/tags/v1.4.1.tar.gz
+            URL_HASH SHA256=4a01eafa921169f009f3e83bea8e287d9e5d0b94ca9064cf7f0a546652d7c884
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            ${nfd_patch})
+        FetchContent_MakeAvailable(nfd)
+        set(REBOUND_GUI_HAS_NFD ON)
+    endif()
+endif()
 
 find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)

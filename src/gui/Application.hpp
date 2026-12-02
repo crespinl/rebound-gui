@@ -7,8 +7,12 @@
 #include "gui/SetupPanel.hpp"
 #include "gui/Viewport.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <chrono>
+#include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +33,15 @@ public:
     void afterRender(int framebufferWidth, int framebufferHeight, float framebufferScaleX, float framebufferScaleY);
 
     bool wantsToQuit() const { return quitRequested_; }
+    // Quit, after asking what to do with unsaved changes.
+    void requestQuit();
+
+    // Open a project (.rgproj) or a REBOUND binary file / Simulationarchive.
+    bool openFile(std::filesystem::path const& path);
+    // Save everything (setup, exact simulation state, view...) to a project file.
+    bool saveProjectTo(std::filesystem::path const& path);
+    // e.g. "orbits.rgproj* - REBOUND GUI"
+    std::string windowTitle() const;
 
     // Used by the command line options.
     bool loadPreset(std::size_t index);
@@ -47,12 +60,48 @@ private:
     // Simulation life cycle
     void rebuildSimulation();
     void loadSetup(SimulationSetup setup);
+    // Replace the current simulation by one that was loaded from a file.
+    void adoptSimulation(Simulation simulation, SimulationSetup setup, SimulationSetup appliedSetup);
+    void stopRecordings();
     void advance();
     void sampleDiagnostics(bool force = false);
     void checkTimestep();
     void resetDiagnostics();
     void collectMessages();
     void log(LogMessage::Level level, std::string text);
+
+    // Project files
+    bool openProject(std::filesystem::path const& path);
+    bool openReboundFile(std::filesystem::path const& path);
+    void openDialog();
+    bool saveProject();   // to the current path, or ask for one
+    bool saveProjectAs(); // always ask
+    // State of the interface stored in project files (view, playback, export settings...).
+    nlohmann::json saveGuiState() const;
+    void loadGuiState(nlohmann::json const& state);
+    void markSaved();
+    bool hasUnsavedChanges() const;
+    // Ask about unsaved changes before `action` (runs it directly if there are none).
+    enum class PendingAction
+    {
+        None,
+        Quit,
+        Open,
+        NewFromPreset,
+    };
+    void runAfterSaveCheck(PendingAction action, std::size_t presetIndex = 0);
+    void runPendingAction();
+    void drawUnsavedChangesPopup();
+    void drawPathPopup(); // asks for a project path when native dialogs are not available
+    // "..." button next to a path field. Returns true if the path was changed.
+    enum class BrowseMode
+    {
+        Open,
+        Save,
+        Folder,
+    };
+    bool browseButton(char const* id, std::string& path, BrowseMode mode, char const* filterName = nullptr,
+        char const* filterSpec = nullptr);
 
     // UI
     void drawDockSpace();
@@ -121,6 +170,24 @@ private:
     double codeIntegrateUntil_ = 100.0;
     std::string code_;
     std::string codePath_;
+
+    // Project file
+    std::optional<std::filesystem::path> projectPath_;
+    struct SavedState
+    {
+        SimulationSetup setup;
+        SimulationSetup appliedSetup;
+        std::uint64_t steps = 0;
+        double time = 0.0;
+        std::size_t particles = 0;
+    };
+    SavedState saved_;
+    PendingAction pendingAction_ = PendingAction::None;
+    std::size_t pendingPreset_ = 0;
+    bool openUnsavedPopup_ = false;
+    std::string typedProjectPath_; // used when native dialogs are not available
+    bool openPathPopup_ = false;
+    bool pathPopupSaves_ = false;
 
     bool showLog_ = true;
     bool showAbout_ = false;

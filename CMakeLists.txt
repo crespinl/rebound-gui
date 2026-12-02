@@ -28,9 +28,12 @@ add_library(rebound_gui_core STATIC
     src/core/Presets.cpp
     src/core/Simulation.cpp
     src/core/CodeExport.cpp
-    src/core/DataExport.cpp)
+    src/core/DataExport.cpp
+    src/core/Base64.cpp
+    src/core/Project.cpp)
 target_include_directories(rebound_gui_core PUBLIC src)
-target_link_libraries(rebound_gui_core PUBLIC rebound)
+target_link_libraries(rebound_gui_core PUBLIC rebound nlohmann_json::nlohmann_json)
+target_compile_definitions(rebound_gui_core PUBLIC REBOUND_GUI_VERSION="${PROJECT_VERSION}")
 if(MSVC)
     target_compile_options(rebound_gui_core PRIVATE /W4)
 else()
@@ -46,9 +49,14 @@ add_executable(rebound-gui
     src/gui/Camera.cpp
     src/gui/Viewport.cpp
     src/gui/SetupPanel.cpp
-    src/gui/FrameRecorder.cpp)
+    src/gui/FrameRecorder.cpp
+    src/gui/FileDialog.cpp
+    src/gui/ProjectGui.cpp)
 target_link_libraries(rebound-gui PRIVATE rebound_gui_core imgui glm::glm stb)
-target_compile_definitions(rebound-gui PRIVATE REBOUND_GUI_VERSION="${PROJECT_VERSION}")
+if(REBOUND_GUI_HAS_NFD)
+    target_link_libraries(rebound-gui PRIVATE nfd)
+    target_compile_definitions(rebound-gui PRIVATE REBOUND_GUI_HAS_NFD)
+endif()
 if(MSVC)
     target_compile_options(rebound-gui PRIVATE /W4)
 else()
