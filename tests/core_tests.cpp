@@ -100,7 +100,7 @@ void figureEightConservesEnergy()
         return;
     auto const start = sim->particles()[0];
     constexpr double period = 6.32591398;
-    auto const result = sim->advanceTo(period, 10s, true);
+    auto const result = sim->advanceTo(period, 10s, { .exact = true });
     check(result.reachedTarget, "figure-eight reaches one period");
     check(near(sim->time(), period, 1e-12), std::format("exact finish time ({})", sim->time()));
     check(sim->relativeEnergyError() < 1e-12, std::format("energy conserved ({:.2e})", sim->relativeEnergyError()));
@@ -189,7 +189,7 @@ void csvRecording()
     while (sim->time() < 10.0)
     {
         auto const next = *recorder.nextOutputTime();
-        sim->advanceTo(next, 10s, true);
+        sim->advanceTo(next, 10s, { .exact = true });
         recorder.recordIfDue(*sim);
     }
     recorder.close();

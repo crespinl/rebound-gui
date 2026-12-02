@@ -33,6 +33,13 @@ public:
     // Used by the command line options.
     bool loadPreset(std::size_t index);
     void setRunning(bool running) { running_ = running && simulation_.has_value(); }
+    // Simulated time per second; 0 means as fast as possible.
+    void setSpeed(double speed)
+    {
+        maxSpeed_ = speed <= 0.0;
+        if (speed > 0.0)
+            speed_ = speed;
+    }
     void setViewSettings(ViewSettings const& settings) { viewport_.settings = settings; }
     ViewSettings const& viewSettings() const { return viewport_.settings; }
 

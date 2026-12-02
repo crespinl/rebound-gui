@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -32,7 +33,8 @@ struct ViewSettings
 {
     bool showTrails = true;
     bool trailsForTestParticles = false;
-    int trailLength = 400; // points per particle
+    float trailOrbits = 1.5f; // trail length, in orbital periods of each particle
+    int pointsPerOrbit = 100; // sampling resolution of the trails
     bool showOrbits = false;
     OrbitPrimary orbitPrimary = OrbitPrimary::Jacobi; // best for hierarchical systems
     bool showGrid = true;
@@ -59,8 +61,16 @@ public:
     // Draw the "Viewport" window.
     void draw(Simulation const* simulation);
 
-    // Append the current positions to the trails. Call after the simulation advanced.
+    // Trails are sampled in simulated time, independently of the frame rate:
+    // each particle gets `pointsPerOrbit` points per (Jacobi) orbital period.
+    // updateTrailSampling() recomputes the sampling intervals (once per frame);
+    // sampleTrails() appends points that are due (call it often while integrating).
+    void updateTrailSampling(Simulation const& simulation);
+    void sampleTrails(Simulation const& simulation);
+    // Both of the above.
     void recordTrails(Simulation const& simulation);
+    // Simulated time between two trail samples (infinity when trails are off).
+    double trailSampleInterval() const;
     void clearTrails();
 
     // Place the camera so that all particles are visible.
@@ -92,11 +102,17 @@ private:
     };
 
     Camera camera_;
-    std::vector<std::deque<glm::dvec3>> trails_;
+    struct Trail
+    {
+        std::deque<glm::dvec3> points;
+        double interval = 0.0; // simulated time between samples, 0 = no trail
+        double lastSample = -std::numeric_limits<double>::infinity();
+    };
+    std::vector<Trail> trails_;
+    double sampleInterval_ = std::numeric_limits<double>::infinity();
     std::vector<ScreenParticle> screenParticles_;
     ImVec2 canvasMin_ {};
     ImVec2 canvasMax_ {};
-    double lastTrailTime_ = -1.0;
 };
 
 } // namespace rgui

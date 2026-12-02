@@ -160,6 +160,14 @@ void Application::advance()
     if (stopAtEnabled_)
         target = std::min(target, stopAt_);
 
+    // Trails are sampled during the integration (not once per frame) so that
+    // they stay smooth whatever the speed.
+    viewport_.updateTrailSampling(sim);
+    AdvanceOptions options;
+    options.maxBatchSpan = viewport_.trailSampleInterval();
+    if (std::isfinite(options.maxBatchSpan))
+        options.afterBatch = [this](Simulation const& s) { viewport_.sampleTrails(s); };
+
     auto const deadline = std::chrono::steady_clock::now() + budget;
     while (true)
     {
@@ -174,7 +182,8 @@ void Application::advance()
         auto const remaining = deadline - std::chrono::steady_clock::now();
         if (remaining <= 0s)
             break;
-        auto const result = sim.advanceTo(goal, remaining, exact);
+        options.exact = exact;
+        auto const result = sim.advanceTo(goal, remaining, options);
         csv_.recordIfDue(sim);
         if (!result.reachedTarget || sim.hasStopped() || goal >= target)
             break;
@@ -616,7 +625,11 @@ void Application::drawViewSettings()
     ImGui::Checkbox("Trails", &s.showTrails);
     ImGui::SameLine();
     ImGui::Checkbox("Test particle trails", &s.trailsForTestParticles);
-    ImGui::SliderInt("Trail length", &s.trailLength, 10, 5000, "%d points", ImGuiSliderFlags_Logarithmic);
+    ImGui::SliderFloat("Trail length", &s.trailOrbits, 0.05f, 50.0f, "%.2f orbits", ImGuiSliderFlags_Logarithmic);
+    ImGui::SetItemTooltip("Length of each trail in orbital periods of that particle (osculating Jacobi orbit).");
+    ImGui::SliderInt("Trail resolution", &s.pointsPerOrbit, 10, 1000, "%d points/orbit", ImGuiSliderFlags_Logarithmic);
+    ImGui::SetItemTooltip("Trails are sampled in simulated time, independently of the frame rate.\n"
+                          "Sampling cannot be finer than the integrator timestep.");
     if (ImGui::Button("Clear trails"))
         viewport_.clearTrails();
     ImGui::Checkbox("Osculating orbits", &s.showOrbits);

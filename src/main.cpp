@@ -48,6 +48,7 @@ struct Options
     std::optional<std::size_t> preset;
     bool run = false;
     bool orbits = false;
+    std::optional<double> speed;                     // simulated time per second, 0 = as fast as possible
     std::optional<std::filesystem::path> screenshot; // save the window after `frames` frames, then quit
     int frames = 120;
 };
@@ -60,6 +61,7 @@ void printUsage()
         std::println("                         {} = {}", i, preset.name);
     std::println("  --run                start the simulation immediately");
     std::println("  --orbits             show osculating orbits");
+    std::println("  --speed X            simulated time per second (0 = as fast as possible)");
     std::println("  --screenshot FILE    save a PNG of the window after --frames frames and quit");
     std::println("  --frames N           number of frames before the screenshot (default 120)");
 }
@@ -104,6 +106,15 @@ std::optional<Options> parseOptions(std::span<char* const> args)
             if (!value)
                 return std::nullopt;
             options.frames = *value;
+        }
+        else if (arg == "--speed" && hasValue)
+        {
+            std::string_view const text = args[++i];
+            double value = 0.0;
+            auto const [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (ec != std::errc {} || ptr != text.data() + text.size() || value < 0.0)
+                return std::nullopt;
+            options.speed = value;
         }
         else if (arg == "--screenshot" && hasValue)
         {
@@ -177,6 +188,8 @@ int main(int argc, char** argv)
             settings.showOrbits = true;
             app.setViewSettings(settings);
         }
+        if (options->speed)
+            app.setSpeed(*options->speed);
         app.setRunning(options->run);
 
         int frameCount = 0;

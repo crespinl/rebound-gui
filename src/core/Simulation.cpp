@@ -345,8 +345,9 @@ void Simulation::resetConservationReference()
 }
 
 Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::duration<double> wallBudget,
-    bool exact)
+    AdvanceOptions const& options)
 {
+    bool const exact = options.exact;
     using clock = std::chrono::steady_clock;
     AdvanceResult result;
     if (hasStopped() || sim_->N == 0)
@@ -376,11 +377,17 @@ Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::
             reb_simulation_integrate(sim_.get(), targetTime);
             result.steps += sim_->steps_done - before;
             result.reachedTarget = !hasStopped();
+            if (options.afterBatch)
+                options.afterBatch(*this);
             return result;
         }
         auto byTime = static_cast<std::size_t>(std::ceil(std::min(stepsLeft, static_cast<double>(maxBatch))));
         if (exact)
             byTime = adaptive ? 1 : static_cast<std::size_t>(std::floor(stepsLeft - 1.0));
+        // Stop regularly so that the caller can observe the trajectory (never
+        // shortens a step: at least one full step per batch).
+        if (options.maxBatchSpan > 0.0 && std::isfinite(options.maxBatchSpan))
+            byTime = std::min(byTime, static_cast<std::size_t>(std::min(options.maxBatchSpan / stepSize, 1e9)));
         std::size_t byWall = 1;
         if (secondsPerStep_ > 0.0)
             byWall = static_cast<std::size_t>((budget - elapsed) / secondsPerStep_);
@@ -392,6 +399,8 @@ Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::
         double const perStep = batchSeconds / static_cast<double>(batch);
         secondsPerStep_ = secondsPerStep_ > 0.0 ? 0.7 * secondsPerStep_ + 0.3 * perStep : perStep;
         result.steps += batch;
+        if (options.afterBatch)
+            options.afterBatch(*this);
 
         if (hasStopped())
             return result;

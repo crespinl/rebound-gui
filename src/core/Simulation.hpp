@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -28,6 +30,20 @@ struct LogMessage
     Level level;
     std::string text;
     int repeat = 1; // identical consecutive messages are merged
+};
+
+class Simulation;
+
+struct AdvanceOptions
+{
+    // Shorten the last step to land exactly on the target (use it for
+    // outputs only: changing the timestep breaks symplecticity).
+    // Otherwise the integration may overshoot the target by up to one step.
+    bool exact = false;
+    // Return control to `afterBatch` at least every `maxBatchSpan` of
+    // simulated time (but never less than one step), e.g. to sample trails.
+    double maxBatchSpan = std::numeric_limits<double>::infinity();
+    std::function<void(Simulation const&)> afterBatch;
 };
 
 // Owns a reb_simulation and adds what the GUI needs around it: building from a
@@ -60,12 +76,12 @@ public:
         bool reachedTarget = false;
         std::uint64_t steps = 0;
     };
+
     // Integrate towards `targetTime` but return early once `wallBudget` is
-    // used up so the GUI stays responsive. Particles are synchronized on return.
-    // With `exact`, the last step is shortened to land exactly on targetTime
-    // (use it for outputs only: changing the timestep breaks symplecticity).
-    // Otherwise the integration may overshoot the target by up to one step.
-    AdvanceResult advanceTo(double targetTime, std::chrono::duration<double> wallBudget, bool exact = false);
+    // used up so the GUI stays responsive. Particles are synchronized after
+    // each batch of steps.
+    AdvanceResult advanceTo(double targetTime, std::chrono::duration<double> wallBudget,
+        AdvanceOptions const& options = {});
     void step(std::size_t count = 1);
 
     IntegratorType currentIntegrator() const;
