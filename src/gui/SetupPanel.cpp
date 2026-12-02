@@ -150,6 +150,10 @@ bool drawIntegrator(SimulationSetup& setup)
     case IntegratorType::IAS15:
         changed |= inputDouble("Epsilon", s.ias15Epsilon, "%.3g");
         helpMarker("Precision parameter. The default 1e-9 gives machine precision for most problems.");
+        changed |= enumCombo("Timestep criterion", s.ias15AdaptiveMode, ias15AdaptiveModeNames);
+        helpMarker("PRS23 (REBOUND's default) uses a per-particle timescale: it can shrink the timestep "
+                   "without bound when a particle's acceleration passes through zero (e.g. symmetric "
+                   "configurations). Global uses max(error)/max(acceleration) over all particles.");
         changed |= inputDouble("Minimum timestep", s.ias15MinDt, withUnit(time));
         helpMarker("0 = no minimum. A minimum can prevent the integration from stalling during very close "
                    "encounters, at the cost of accuracy.");
@@ -166,7 +170,9 @@ bool drawIntegrator(SimulationSetup& setup)
             s.whfastCorrector = whfastCorrectorOrders[static_cast<std::size_t>(corrector)];
             changed = true;
         }
-        helpMarker("Correctors improve accuracy at almost no cost when outputs are infrequent.");
+        helpMarker("Correctors improve accuracy, but they are applied at every synchronization: with safe mode on, "
+                   "or with frequent outputs and trails, each step becomes much slower (about 30x for 11th order). "
+                   "Use them with safe mode off and infrequent outputs.");
         changed |= enumCombo("Coordinates", s.whfastCoordinates, whfastCoordinateNames);
         changed |= ImGui::Checkbox("Safe mode", &s.whfastSafeMode);
         helpMarker("Synchronizes after every step. Disable for speed only if you do not modify particles "

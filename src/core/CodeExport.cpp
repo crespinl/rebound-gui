@@ -124,6 +124,9 @@ std::string exportPython(SimulationSetup const& setup, CodeExportOptions const& 
         line("sim.integrator.epsilon = {}", num(integrator.ias15Epsilon));
         if (integrator.ias15MinDt > 0.0)
             line("sim.integrator.min_dt = {}", num(integrator.ias15MinDt));
+        if (integrator.ias15AdaptiveMode != Ias15AdaptiveMode::PRS23)
+            line("sim.integrator.adaptive_mode = {}",
+                quoted(ias15AdaptiveModeCodeNames[static_cast<std::size_t>(integrator.ias15AdaptiveMode)]));
         break;
     case IntegratorType::WHFast:
         line("sim.integrator.corrector = {}", integrator.whfastCorrector);
@@ -238,6 +241,12 @@ std::string exportC(SimulationSetup const& setup, CodeExportOptions const& optio
         line("    ias15->epsilon = {};", num(integrator.ias15Epsilon));
         if (integrator.ias15MinDt > 0.0)
             line("    ias15->min_dt = {};", num(integrator.ias15MinDt));
+        if (integrator.ias15AdaptiveMode != Ias15AdaptiveMode::PRS23)
+        {
+            static constexpr std::array modeEnums { "REB_IAS15_ADAPTIVEMODE_INDIVIDUAL",
+                "REB_IAS15_ADAPTIVEMODE_GLOBAL", "REB_IAS15_ADAPTIVEMODE_PRS23", "REB_IAS15_ADAPTIVEMODE_AARSETH85" };
+            line("    ias15->adaptive_mode = {};", modeEnums[static_cast<std::size_t>(integrator.ias15AdaptiveMode)]);
+        }
         break;
     case IntegratorType::WHFast:
     {

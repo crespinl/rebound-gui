@@ -137,7 +137,8 @@ void activeParticles()
 
 void codeExport()
 {
-    auto const setup = presets()[0].make();
+    auto setup = presets()[0].make();
+    setup.integrator.whfastCorrector = 11;
     auto const python = exportPython(setup);
     auto const c = exportC(setup);
     auto count = [](std::string const& text, std::string_view needle) {
@@ -155,7 +156,9 @@ void codeExport()
 void saveAndLoad()
 {
     auto const path = tempPath("snapshot.bin");
-    auto sim = Simulation::create(presets()[0].make());
+    auto setup = presets()[0].make();
+    setup.integrator.whfastCorrector = 11;
+    auto sim = Simulation::create(setup);
     check(sim.has_value(), "solar system builds");
     if (!sim)
         return;

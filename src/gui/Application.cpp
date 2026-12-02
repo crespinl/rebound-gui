@@ -165,8 +165,8 @@ void Application::advance()
     viewport_.updateTrailSampling(sim);
     AdvanceOptions options;
     options.maxBatchSpan = viewport_.trailSampleInterval();
-    if (std::isfinite(options.maxBatchSpan))
-        options.afterBatch = [this](Simulation const& s) { viewport_.sampleTrails(s); };
+    if (viewport_.settings.showTrails)
+        options.afterBatch = [this](Simulation const& s) { return viewport_.sampleTrails(s); };
 
     auto const deadline = std::chrono::steady_clock::now() + budget;
     while (true)
@@ -217,13 +217,48 @@ void Application::advance()
         log(LogMessage::Level::Warning,
             std::format("{} at t = {}.", Simulation::describeStatus(sim.status()), sim.time()));
     }
+    checkTimestep();
     sampleDiagnostics();
+}
+
+void Application::checkTimestep()
+{
+    // Adaptive integrators can get stuck with a vanishing timestep (e.g. IAS15's
+    // PRS23 criterion when an acceleration passes through zero). Compare the
+    // current timestep with its running (geometric) average and warn once.
+    if (!simulation_ || timestepWarned_)
+        return;
+    double const dt = std::abs(simulation_->raw().dt);
+    if (!(dt > 0.0) || !std::isfinite(dt))
+        return;
+    double const logDt = std::log(dt);
+    if (!logDtAverage_)
+    {
+        logDtAverage_ = logDt;
+        return;
+    }
+    constexpr double collapseFactor = 1e-4;
+    if (logDt < *logDtAverage_ + std::log(collapseFactor))
+    {
+        timestepWarned_ = true;
+        std::string advice;
+        if (simulation_->currentIntegrator() == IntegratorType::IAS15)
+            advice = " With IAS15, try the 'Global' timestep criterion (Setup > Integrator) or a minimum timestep.";
+        log(LogMessage::Level::Warning,
+            std::format("The timestep dropped to {:.3g} at t = {:.6g} (typically {:.3g}): the simulation will be very "
+                        "slow.{}",
+                dt, simulation_->time(), std::exp(*logDtAverage_), advice));
+        return;
+    }
+    logDtAverage_ = 0.95 * *logDtAverage_ + 0.05 * logDt;
 }
 
 void Application::resetDiagnostics()
 {
     diagnostics_.clear();
     measuredSpeed_ = 0.0;
+    logDtAverage_.reset();
+    timestepWarned_ = false;
     sampleDiagnostics(true);
 }
 

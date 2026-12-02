@@ -55,6 +55,18 @@ inline constexpr std::array integratorDescriptions {
 
 IntegratorDescription const& integratorDescription(IntegratorType type);
 
+// How IAS15 chooses its timestep (values match REBOUND's enum).
+enum class Ias15AdaptiveMode
+{
+    Individual = 0, // max over particles of (acceleration error / acceleration)
+    Global = 1,     // max acceleration error / max acceleration (default before 2024)
+    PRS23 = 2,      // Pham, Rein & Spiegel (2023), REBOUND's default
+    Aarseth85 = 3,  // Aarseth (1985)
+};
+
+inline constexpr std::array ias15AdaptiveModeNames { "Individual", "Global", "PRS23 (default)", "Aarseth 1985" };
+inline constexpr std::array ias15AdaptiveModeCodeNames { "individual", "global", "prs23", "aarseth85" };
+
 enum class WHFastCoordinates
 {
     Jacobi = 0,
@@ -75,6 +87,7 @@ struct IntegratorSettings
     // IAS15
     double ias15Epsilon = 1e-9;
     double ias15MinDt = 0.0;
+    Ias15AdaptiveMode ias15AdaptiveMode = Ias15AdaptiveMode::PRS23;
 
     // WHFast
     unsigned whfastCorrector = 0;

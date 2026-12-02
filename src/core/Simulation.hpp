@@ -40,10 +40,11 @@ struct AdvanceOptions
     // outputs only: changing the timestep breaks symplecticity).
     // Otherwise the integration may overshoot the target by up to one step.
     bool exact = false;
-    // Return control to `afterBatch` at least every `maxBatchSpan` of
-    // simulated time (but never less than one step), e.g. to sample trails.
+    // Return control to `afterBatch` after at most `maxBatchSpan` of simulated
+    // time (but never less than one step), e.g. to sample trails. `afterBatch`
+    // returns the maximum span of the next batch.
     double maxBatchSpan = std::numeric_limits<double>::infinity();
-    std::function<void(Simulation const&)> afterBatch;
+    std::function<double(Simulation const&)> afterBatch;
 };
 
 // Owns a reb_simulation and adds what the GUI needs around it: building from a

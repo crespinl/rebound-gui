@@ -35,6 +35,7 @@ void applyIntegrator(reb_simulation& r, IntegratorSettings const& s)
         auto* ias15 = static_cast<reb_integrator_ias15_state*>(state);
         ias15->epsilon = s.ias15Epsilon;
         ias15->min_dt = s.ias15MinDt;
+        ias15->adaptive_mode = static_cast<decltype(ias15->adaptive_mode)>(s.ias15AdaptiveMode);
         break;
     }
     case IntegratorType::WHFast:
@@ -122,6 +123,7 @@ std::optional<IntegratorSettings> readIntegrator(reb_simulation const& r)
         auto const* ias15 = static_cast<reb_integrator_ias15_state const*>(state);
         s.ias15Epsilon = ias15->epsilon;
         s.ias15MinDt = ias15->min_dt;
+        s.ias15AdaptiveMode = static_cast<Ias15AdaptiveMode>(ias15->adaptive_mode);
         break;
     }
     case IntegratorType::WHFast:
@@ -356,6 +358,7 @@ Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::
     auto const start = clock::now();
     auto const budget = wallBudget.count();
     constexpr std::size_t maxBatch = 100'000;
+    double maxSpan = options.maxBatchSpan;
 
     while (sim_->t < targetTime)
     {
@@ -386,8 +389,8 @@ Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::
             byTime = adaptive ? 1 : static_cast<std::size_t>(std::floor(stepsLeft - 1.0));
         // Stop regularly so that the caller can observe the trajectory (never
         // shortens a step: at least one full step per batch).
-        if (options.maxBatchSpan > 0.0 && std::isfinite(options.maxBatchSpan))
-            byTime = std::min(byTime, static_cast<std::size_t>(std::min(options.maxBatchSpan / stepSize, 1e9)));
+        if (maxSpan >= 0.0 && std::isfinite(maxSpan))
+            byTime = std::min(byTime, static_cast<std::size_t>(std::min(maxSpan / stepSize, 1e9)));
         std::size_t byWall = 1;
         if (secondsPerStep_ > 0.0)
             byWall = static_cast<std::size_t>((budget - elapsed) / secondsPerStep_);
@@ -400,7 +403,7 @@ Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::
         secondsPerStep_ = secondsPerStep_ > 0.0 ? 0.7 * secondsPerStep_ + 0.3 * perStep : perStep;
         result.steps += batch;
         if (options.afterBatch)
-            options.afterBatch(*this);
+            maxSpan = options.afterBatch(*this);
 
         if (hasStopped())
             return result;

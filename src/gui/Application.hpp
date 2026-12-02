@@ -49,6 +49,7 @@ private:
     void loadSetup(SimulationSetup setup);
     void advance();
     void sampleDiagnostics(bool force = false);
+    void checkTimestep();
     void resetDiagnostics();
     void collectMessages();
     void log(LogMessage::Level level, std::string text);
@@ -95,6 +96,8 @@ private:
     std::chrono::steady_clock::time_point lastSample_ {};
     double currentEnergyError_ = 0.0;
     double currentAngularMomentumError_ = 0.0;
+    std::optional<double> logDtAverage_; // running average of log(timestep)
+    bool timestepWarned_ = false;
 
     std::deque<LogMessage> log_;
     bool scrollLogToBottom_ = false;

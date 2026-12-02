@@ -116,7 +116,6 @@ SimulationSetup solarSystem()
     setup.title = "Solar system (J2000)";
     setup.integrator.type = IntegratorType::WHFast;
     setup.integrator.dt = 0.005; // yr, ~1/50 of Mercury's period
-    setup.integrator.whfastCorrector = 11;
     setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sunColor, sunRadius));
     for (auto const& p : planets)
         setup.bodies.push_back(planet(p));
@@ -142,6 +141,9 @@ SimulationSetup figureEight()
     setup.title = "Figure-eight three-body choreography";
     setup.integrator.type = IntegratorType::IAS15;
     setup.integrator.dt = 1e-3;
+    // The acceleration of the middle body vanishes at the symmetric points,
+    // which makes the per-particle PRS23 criterion collapse the timestep.
+    setup.integrator.ias15AdaptiveMode = Ias15AdaptiveMode::Global;
     constexpr double x = 0.97000436, y = -0.24308753;
     constexpr double vx = -0.93240737, vy = -0.86473146;
     setup.bodies.push_back(cartesian("A", 1.0, { x, y, 0.0 }, { -vx / 2, -vy / 2, 0.0 }, defaultColor(0), 0.02));

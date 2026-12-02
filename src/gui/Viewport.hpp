@@ -61,15 +61,17 @@ public:
     // Draw the "Viewport" window.
     void draw(Simulation const* simulation);
 
-    // Trails are sampled in simulated time, independently of the frame rate:
-    // each particle gets `pointsPerOrbit` points per (Jacobi) orbital period.
-    // updateTrailSampling() recomputes the sampling intervals (once per frame);
-    // sampleTrails() appends points that are due (call it often while integrating).
+    // Trails are sampled during the integration, independently of the frame
+    // rate: a point is added each time the velocity direction has turned by
+    // 2 pi / pointsPerOrbit (and at least pointsPerOrbit times per osculating period).
+    // updateTrailSampling() refreshes the per-particle settings (once per frame);
+    // sampleTrails() appends the points that are due and returns the simulated
+    // time after which it should be called again.
     void updateTrailSampling(Simulation const& simulation);
-    void sampleTrails(Simulation const& simulation);
+    double sampleTrails(Simulation const& simulation);
     // Both of the above.
     void recordTrails(Simulation const& simulation);
-    // Simulated time between two trail samples (infinity when trails are off).
+    // Simulated time until the next trail sample may be due (infinity when trails are off).
     double trailSampleInterval() const;
     void clearTrails();
 
@@ -85,6 +87,7 @@ public:
 
 private:
     glm::dvec3 frameOrigin(Simulation const& simulation) const;
+    glm::dvec3 frameVelocity(Simulation const& simulation) const;
     void handleInput(Simulation const* simulation, ImVec2 canvasSize);
     void drawGrid(ImDrawList& draw) const;
     void drawAxesGizmo(ImDrawList& draw) const;
@@ -105,11 +108,14 @@ private:
     struct Trail
     {
         std::deque<glm::dvec3> points;
-        double interval = 0.0; // simulated time between samples, 0 = no trail
-        double lastSample = -std::numeric_limits<double>::infinity();
+        bool enabled = true;
+        double maxInterval = std::numeric_limits<double>::infinity(); // from the osculating period
+        double lastSample = 0.0;
+        glm::dvec3 lastDirection { 1.0, 0.0, 0.0 }; // velocity direction at the last sample
+        double turnRate = 0.0;                      // measured turning rate of the velocity (radians per time unit)
     };
     std::vector<Trail> trails_;
-    double sampleInterval_ = std::numeric_limits<double>::infinity();
+    double nextSampleSpan_ = 0.0;
     std::vector<ScreenParticle> screenParticles_;
     ImVec2 canvasMin_ {};
     ImVec2 canvasMax_ {};

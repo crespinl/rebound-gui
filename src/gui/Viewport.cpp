@@ -75,6 +75,37 @@ glm::dvec3 Viewport::frameOrigin(Simulation const& simulation) const
     return glm::dvec3 { 0.0 };
 }
 
+glm::dvec3 Viewport::frameVelocity(Simulation const& simulation) const
+{
+    auto const particles = simulation.particles();
+    switch (frameCenter)
+    {
+    case FrameCenter::Origin:
+        break;
+    case FrameCenter::CenterOfMass:
+    {
+        double mass = 0.0;
+        glm::dvec3 weighted { 0.0 };
+        for (auto const& p : particles)
+        {
+            mass += p.m;
+            weighted += p.m * glm::dvec3 { p.vx, p.vy, p.vz };
+        }
+        if (mass > 0.0)
+            return weighted / mass;
+        break;
+    }
+    case FrameCenter::Particle:
+        if (followedParticle < particles.size())
+        {
+            auto const& p = particles[followedParticle];
+            return { p.vx, p.vy, p.vz };
+        }
+        break;
+    }
+    return glm::dvec3 { 0.0 };
+}
+
 void Viewport::follow(std::size_t index)
 {
     followedParticle = index;
@@ -91,7 +122,7 @@ void Viewport::setFrameCenter(FrameCenter center)
 void Viewport::clearTrails()
 {
     trails_.clear();
-    sampleInterval_ = std::numeric_limits<double>::infinity();
+    nextSampleSpan_ = 0.0;
 }
 
 void Viewport::updateTrailSampling(Simulation const& simulation)
@@ -102,81 +133,102 @@ void Viewport::updateTrailSampling(Simulation const& simulation)
         // Particles were added, removed or merged: indices are no longer valid.
         trails_.assign(particles.size(), {});
     }
-    sampleInterval_ = std::numeric_limits<double>::infinity();
     if (!settings.showTrails || particles.empty())
+    {
+        nextSampleSpan_ = std::numeric_limits<double>::infinity();
         return;
+    }
 
     double const pointsPerOrbit = std::max(settings.pointsPerOrbit, 4);
     double const G = simulation.raw().G;
     std::size_t const nActive = simulation.raw().N_active;
 
-    // Sampling interval of each particle from its osculating Jacobi orbit.
-    double finest = std::numeric_limits<double>::infinity();
+    // The osculating (Jacobi) period caps the time between two samples. The
+    // main criterion is geometric (see sampleTrails), because osculating
+    // elements are meaningless for strongly interacting bodies.
     reb_particle com = particles[0];
     for (std::size_t i = 0; i < particles.size(); ++i)
     {
         auto const& p = particles[i];
         auto& trail = trails_[i];
-        trail.interval = 0.0;
-        if (i > 0)
-        {
-            bool const isTest = i >= nActive || p.m == 0.0;
-            int err = 0;
-            auto const orbit = reb_orbit_from_particle_err(G, p, com, &err);
-            com = reb_particle_com_of_pair(com, p);
-            if (isTest && !settings.trailsForTestParticles)
-            {
-                trail.points.clear();
-                continue;
-            }
-            if (err == 0 && orbit.e < 1.0 && std::isfinite(orbit.P) && orbit.P > 0.0)
-            {
-                trail.interval = orbit.P / pointsPerOrbit;
-                finest = std::min(finest, trail.interval);
-            }
-        }
-    }
-    // Particles without a bound orbit (the central body, escaping particles,
-    // ...) use the finest interval; if there is none, one point per step.
-    if (!std::isfinite(finest))
-        finest = std::max(std::abs(simulation.raw().dt), std::numeric_limits<double>::min());
-    for (std::size_t i = 0; i < particles.size(); ++i)
-    {
-        auto& trail = trails_[i];
-        bool const isTest = i > 0 && (i >= nActive || particles[i].m == 0.0);
-        if (isTest && !settings.trailsForTestParticles)
+        trail.enabled = true;
+        trail.maxInterval = std::numeric_limits<double>::infinity();
+        if (i == 0)
             continue;
-        if (trail.interval == 0.0)
-            trail.interval = finest;
-        sampleInterval_ = std::min(sampleInterval_, trail.interval);
+        int err = 0;
+        auto const orbit = reb_orbit_from_particle_err(G, p, com, &err);
+        com = reb_particle_com_of_pair(com, p);
+        if ((i >= nActive || p.m == 0.0) && !settings.trailsForTestParticles)
+        {
+            trail.enabled = false;
+            trail.points.clear();
+            continue;
+        }
+        if (err == 0 && orbit.e < 1.0 && std::isfinite(orbit.P) && orbit.P > 0.0)
+            trail.maxInterval = orbit.P / pointsPerOrbit;
     }
 }
 
-void Viewport::sampleTrails(Simulation const& simulation)
+double Viewport::sampleTrails(Simulation const& simulation)
 {
     auto const particles = simulation.particles();
+    nextSampleSpan_ = std::numeric_limits<double>::infinity();
     if (!settings.showTrails || trails_.size() != particles.size())
-        return;
+        return nextSampleSpan_;
 
     double const t = simulation.time();
+    double const turnPerSample = 2.0 * std::numbers::pi / std::max(settings.pointsPerOrbit, 4);
     auto const maxPoints = static_cast<std::size_t>(
         std::clamp(std::ceil(settings.trailOrbits * static_cast<float>(settings.pointsPerOrbit)), 2.0f, 100000.0f));
-    std::optional<glm::dvec3> origin; // computed lazily: costs O(N) for the center of mass
+    auto const origin = frameOrigin(simulation);
+    auto const originVelocity = frameVelocity(simulation);
+
     for (std::size_t i = 0; i < particles.size(); ++i)
     {
         auto& trail = trails_[i];
-        if (trail.interval <= 0.0)
+        if (!trail.enabled)
             continue;
-        // Integration steps do not land on sample times: allow a small tolerance.
-        if (t - trail.lastSample < trail.interval * 0.999 && t >= trail.lastSample)
-            continue;
-        if (!origin)
-            origin = frameOrigin(simulation);
-        trail.points.push_back(positionOf(particles[i]) - *origin);
-        trail.lastSample = t;
-        while (trail.points.size() > maxPoints)
-            trail.points.pop_front();
+        auto const& p = particles[i];
+        glm::dvec3 const velocity = glm::dvec3 { p.vx, p.vy, p.vz } - originVelocity;
+        double const speed = glm::length(velocity);
+        glm::dvec3 const direction = speed > 0.0 ? velocity / speed : trail.lastDirection;
+
+        bool const first = trail.points.empty() || t < trail.lastSample;
+        double const elapsed = t - trail.lastSample;
+        double const turned = first ? 0.0 : std::acos(std::clamp(glm::dot(direction, trail.lastDirection), -1.0, 1.0));
+        // Steps do not land exactly on the thresholds: small tolerance.
+        bool const due = first || turned >= 0.999 * turnPerSample || elapsed >= 0.999 * trail.maxInterval;
+
+        if (due)
+        {
+            if (first)
+            {
+                trail.points.clear();
+                trail.turnRate = 0.0;
+            }
+            else if (elapsed > 0.0)
+            {
+                trail.turnRate = turned / elapsed;
+            }
+            trail.points.push_back(positionOf(p) - origin);
+            trail.lastSample = t;
+            trail.lastDirection = direction;
+            while (trail.points.size() > maxPoints)
+                trail.points.pop_front();
+        }
+
+        // When should the integrator stop next for this particle?
+        double const sinceSample = t - trail.lastSample;
+        double const turnedSinceSample = due ? 0.0 : turned;
+        double span = trail.maxInterval - sinceSample;
+        if (trail.turnRate > 0.0)
+            // Safety factor: the turning rate can increase (close encounters).
+            span = std::min(span, 0.7 * (turnPerSample - turnedSinceSample) / trail.turnRate);
+        else if (!std::isfinite(trail.maxInterval))
+            span = 0.0; // turning rate unknown yet: take one step and measure it
+        nextSampleSpan_ = std::min(nextSampleSpan_, std::max(span, 0.0));
     }
+    return nextSampleSpan_;
 }
 
 void Viewport::recordTrails(Simulation const& simulation)
@@ -187,7 +239,7 @@ void Viewport::recordTrails(Simulation const& simulation)
 
 double Viewport::trailSampleInterval() const
 {
-    return sampleInterval_;
+    return nextSampleSpan_;
 }
 
 void Viewport::frameAll(Simulation const& simulation)
@@ -353,11 +405,12 @@ void Viewport::drawTrails(ImDrawList& draw, Simulation const& simulation) const
         return;
 
     std::vector<ImVec2> points;
+    auto const origin = frameOrigin(simulation);
     constexpr int fadeSteps = 4; // older parts of the trail are drawn more transparent
     for (std::size_t i = 0; i < trails_.size(); ++i)
     {
         auto const& trail = trails_[i].points;
-        if (trail.size() < 2)
+        if (trail.empty())
             continue;
         auto const color = simulation.colorOf(i);
         std::size_t const chunk = (trail.size() + fadeSteps - 1) / fadeSteps;
@@ -382,6 +435,13 @@ void Viewport::drawTrails(ImDrawList& draw, Simulation const& simulation) const
                     points.push_back(toImVec(projected.screen));
                 else
                     flush();
+            }
+            if (end == trail.size())
+            {
+                // Join the trail to the current position of the body.
+                auto const current = camera_.project(positionOf(particles[i]) - origin);
+                if (current.visible)
+                    points.push_back(toImVec(current.screen));
             }
             flush();
         }
