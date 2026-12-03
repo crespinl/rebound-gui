@@ -18,6 +18,8 @@
 
 #include "gui/Widgets.hpp"
 
+#include <imgui_internal.h> // ClearActiveID
+
 #include <algorithm>
 #include <concepts>
 #include <ranges>
@@ -169,10 +171,18 @@ bool input_double_units(char const* label, double& value, std::span<DisplayUnit 
 }
 
 bool slider_double(char const* label, double& value, double min, double max, std::string_view unit,
-    char const* format, ImGuiSliderFlags flags)
+    char const* format, ImGuiSliderFlags flags, std::optional<double> reset_value)
 {
     return field_with_text_unit(label, unit, [&](char const* id) {
-        return ImGui::SliderScalar(id, ImGuiDataType_Double, &value, &min, &max, format, flags);
+        bool changed = ImGui::SliderScalar(id, ImGuiDataType_Double, &value, &min, &max, format, flags);
+        if (reset_value && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+            value = *reset_value;
+            // Release the slider, or it would keep following the mouse while the button is held.
+            ImGui::ClearActiveID();
+            changed = true;
+        }
+        return changed;
     });
 }
 

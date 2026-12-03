@@ -146,7 +146,8 @@ private:
     Viewport m_viewport;
 
     bool m_running = false;
-    double m_speed = 1.0; // simulated time per real second
+    static constexpr double default_speed = 1.0;
+    double m_speed = default_speed; // simulated time per real second
     bool m_max_speed = false;
     bool m_stop_at_enabled = false;
     double m_stop_at = 100.0;

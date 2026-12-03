@@ -638,9 +638,11 @@ void Application::draw_control_panel()
         auto const speed_unit = std::format("{}/s", time_unit().empty() ? "units" : time_unit());
         ImGui::BeginDisabled(m_max_speed || m_frames.is_recording());
         widgets::slider_double("Speed", m_speed, min_speed, max_speed_value, speed_unit, "%.3g",
-            ImGuiSliderFlags_Logarithmic);
+            ImGuiSliderFlags_Logarithmic, default_speed);
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Simulated time per real second (ctrl+click to type a value).");
+        ImGui::SetItemTooltip("Simulated time per real second. Ctrl+click to type a value, double-click to reset "
+                              "to %g %s.",
+            default_speed, speed_unit.c_str());
         ImGui::Checkbox("As fast as possible", &m_max_speed);
         if (m_running)
             ImGui::Text("Actual: %.3g %s/s", m_measured_speed, time_unit().empty() ? "units" : time_unit().data());

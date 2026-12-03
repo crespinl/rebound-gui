@@ -22,6 +22,7 @@
 
 #include <array>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -59,8 +60,10 @@ bool input_double3(char const* label, std::array<double, 3>& value, std::string_
 bool input_double_units(char const* label, double& value, std::span<DisplayUnit const> units,
     char const* format = "%.10g");
 
+// Double-clicking the slider sets it to `reset_value`, if given.
 bool slider_double(char const* label, double& value, double min, double max, std::string_view unit,
-    char const* format = "%.3g", ImGuiSliderFlags flags = ImGuiSliderFlags_None);
+    char const* format = "%.3g", ImGuiSliderFlags flags = ImGuiSliderFlags_None,
+    std::optional<double> reset_value = std::nullopt);
 
 // Looks like ImGui::Text (in the current text color), but the user can select
 // it with the mouse and copy it with Ctrl+C. `id` must be unique in the window.
