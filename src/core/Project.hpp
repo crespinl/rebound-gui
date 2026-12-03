@@ -43,13 +43,13 @@ namespace rgui
 // - particle colors,
 // - a free-form "gui" object (view, playback and export settings) that the
 //   interface fills in.
-inline constexpr std::string_view projectExtension = "rgproj";
-inline constexpr int projectFormatVersion = 1;
+inline constexpr std::string_view project_extension = "rgproj";
+inline constexpr int project_format_version = 1;
 
 struct Project
 {
     SimulationSetup setup;        // being edited (used by "Reset")
-    SimulationSetup appliedSetup; // initial conditions of the saved simulation
+    SimulationSetup applied_setup; // initial conditions of the saved simulation
 
     struct State
     {
@@ -67,19 +67,19 @@ struct Project
     std::expected<Simulation, std::string> restore(std::vector<std::string>& notes) const;
 };
 
-nlohmann::json projectToJson(Project const& project);
+nlohmann::json project_to_json(Project const& project);
 // Non fatal problems (e.g. newer format, other REBOUND version) are appended to `notes`.
-std::expected<Project, std::string> projectFromJson(nlohmann::json const& json, std::vector<std::string>& notes);
+std::expected<Project, std::string> project_from_json(nlohmann::json const& json, std::vector<std::string>& notes);
 
 // The file is written to a temporary file first, then renamed: an existing
 // project is never left half written.
-std::expected<void, std::string> saveProject(std::filesystem::path const& path, Project const& project);
-std::expected<Project, std::string> loadProject(std::filesystem::path const& path, std::vector<std::string>& notes);
+std::expected<void, std::string> save_project(std::filesystem::path const& path, Project const& project);
+std::expected<Project, std::string> load_project(std::filesystem::path const& path, std::vector<std::string>& notes);
 
 // The shortest decimal value that reads back as `value` (0.36f is written
 // 0.36 instead of 0.36000001430511475).
-double jsonFloat(float value);
-nlohmann::json jsonColor(Color const& color);
+double json_float(float value);
+nlohmann::json json_color(Color const& color);
 
 // JSON conversions, also usable by the interface (e.g. copy/paste of a setup).
 void to_json(nlohmann::json& json, SimulationSetup const& setup);

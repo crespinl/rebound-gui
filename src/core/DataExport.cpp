@@ -30,15 +30,15 @@ namespace rgui
 namespace
 {
 
-void writeHeader(std::ostream& out, CsvOptions const& options)
+void write_header(std::ostream& out, CsvOptions const& options)
 {
     out << "t,index,name,m,r,x,y,z,vx,vy,vz";
-    if (options.orbitalElements)
+    if (options.orbital_elements)
         out << ",a,e,inc,Omega,omega,f";
     out << '\n';
 }
 
-std::string csvField(std::string_view text)
+std::string csv_field(std::string_view text)
 {
     if (text.find_first_of(",\"\n") == std::string_view::npos)
         return std::string(text);
@@ -53,7 +53,7 @@ std::string csvField(std::string_view text)
     return out;
 }
 
-void writeRows(std::ostream& out, Simulation const& simulation, CsvOptions const& options)
+void write_rows(std::ostream& out, Simulation const& simulation, CsvOptions const& options)
 {
     auto const& r = simulation.raw();
     auto const particles = simulation.particles();
@@ -63,9 +63,9 @@ void writeRows(std::ostream& out, Simulation const& simulation, CsvOptions const
         auto const& p = particles[i];
         buffer.clear();
         auto it = std::back_inserter(buffer);
-        std::format_to(it, "{},{},{},{},{},{},{},{},{},{},{}", r.t, i, csvField(simulation.nameOf(i)), p.m, p.r,
+        std::format_to(it, "{},{},{},{},{},{},{},{},{},{},{}", r.t, i, csv_field(simulation.name_of(i)), p.m, p.r,
             p.x, p.y, p.z, p.vx, p.vy, p.vz);
-        if (options.orbitalElements)
+        if (options.orbital_elements)
         {
             int err = 1;
             reb_orbit orbit {};
@@ -85,62 +85,62 @@ void writeRows(std::ostream& out, Simulation const& simulation, CsvOptions const
 } // namespace
 
 std::expected<void, std::string> CsvRecorder::open(std::filesystem::path const& path, double interval,
-    double startTime, CsvOptions options)
+    double start_time, CsvOptions options)
 {
     close();
     if (!(interval > 0.0))
         return std::unexpected("The output interval must be positive.");
-    file_.open(path, std::ios::out | std::ios::trunc);
-    if (!file_)
+    m_file.open(path, std::ios::out | std::ios::trunc);
+    if (!m_file)
         return std::unexpected(std::format("Cannot open {} for writing.", path.string()));
-    path_ = path;
-    options_ = options;
-    interval_ = interval;
-    next_ = startTime;
-    blocks_ = 0;
-    writeHeader(file_, options_);
+    m_path = path;
+    m_options = options;
+    m_interval = interval;
+    m_next = start_time;
+    m_blocks = 0;
+    write_header(m_file, m_options);
     return {};
 }
 
 void CsvRecorder::close()
 {
-    if (file_.is_open())
-        file_.close();
+    if (m_file.is_open())
+        m_file.close();
 }
 
-std::optional<double> CsvRecorder::nextOutputTime() const
+std::optional<double> CsvRecorder::next_output_time() const
 {
-    if (!isOpen())
+    if (!is_open())
         return std::nullopt;
-    return next_;
+    return m_next;
 }
 
-void CsvRecorder::recordIfDue(Simulation const& simulation)
+void CsvRecorder::record_if_due(Simulation const& simulation)
 {
-    if (!isOpen() || simulation.time() < next_)
+    if (!is_open() || simulation.time() < m_next)
         return;
     record(simulation);
     // Skip output times that were jumped over (e.g. adaptive steps larger than the interval).
-    next_ += interval_ * (std::floor((simulation.time() - next_) / interval_) + 1.0);
+    m_next += m_interval * (std::floor((simulation.time() - m_next) / m_interval) + 1.0);
 }
 
 void CsvRecorder::record(Simulation const& simulation)
 {
-    if (!isOpen())
+    if (!is_open())
         return;
-    writeRows(file_, simulation, options_);
-    file_.flush();
-    ++blocks_;
+    write_rows(m_file, simulation, m_options);
+    m_file.flush();
+    ++m_blocks;
 }
 
-std::expected<void, std::string> writeCsvSnapshot(std::filesystem::path const& path, Simulation const& simulation,
+std::expected<void, std::string> write_csv_snapshot(std::filesystem::path const& path, Simulation const& simulation,
     CsvOptions options)
 {
     std::ofstream file(path, std::ios::out | std::ios::trunc);
     if (!file)
         return std::unexpected(std::format("Cannot open {} for writing.", path.string()));
-    writeHeader(file, options);
-    writeRows(file, simulation, options);
+    write_header(file, options);
+    write_rows(file, simulation, options);
     if (!file)
         return std::unexpected(std::format("Error while writing {}.", path.string()));
     return {};

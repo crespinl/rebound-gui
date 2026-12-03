@@ -42,10 +42,10 @@ struct UnitInfo
     std::string_view length;
     std::string_view time;
     std::string_view mass;
-    double G;
+    double g;
 };
 
-inline constexpr std::array unitSystems {
+inline constexpr std::array unit_systems {
     UnitInfo { UnitSystem::Code, "Code units (G = 1)", "", "", "", 1.0 },
     UnitInfo { UnitSystem::AuYearMsun, "AU, yr, Msun", "AU", "yr", "Msun", 0.01720209895 * 0.01720209895 * 365.25 * 365.25 },
     UnitInfo { UnitSystem::AuDayMsun, "AU, day, Msun", "AU", "day", "Msun", 0.01720209895 * 0.01720209895 },
@@ -53,6 +53,6 @@ inline constexpr std::array unitSystems {
     UnitInfo { UnitSystem::Custom, "Custom G", "", "", "", 1.0 },
 };
 
-UnitInfo const& unitInfo(UnitSystem system);
+UnitInfo const& unit_info(UnitSystem system);
 
 } // namespace rgui

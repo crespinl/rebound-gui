@@ -42,7 +42,7 @@ namespace
 
 using nlohmann::json;
 
-std::string toUtf8(std::filesystem::path const& path)
+std::string to_utf8(std::filesystem::path const& path)
 {
     auto const text = path.u8string();
     return { text.begin(), text.end() };
@@ -55,18 +55,18 @@ void read(json const& j, char const* key, T& value)
         it->get_to(value);
 }
 
-std::string const projectSpec(projectExtension);
-std::array const openFilters {
+std::string const project_spec(project_extension);
+std::array const open_filters {
     fileDialog::Filter { "Projects and REBOUND files", "rgproj,bin,sa" },
-    fileDialog::Filter { "REBOUND GUI project", projectSpec.c_str() },
+    fileDialog::Filter { "REBOUND GUI project", project_spec.c_str() },
     fileDialog::Filter { "REBOUND binary / Simulationarchive", "bin,sa" },
 };
-std::array const projectFilters { fileDialog::Filter { "REBOUND GUI project", projectSpec.c_str() } };
+std::array const project_filters { fileDialog::Filter { "REBOUND GUI project", project_spec.c_str() } };
 
 // A project file is JSON; REBOUND files are binary.
-bool looksLikeProject(std::filesystem::path const& path)
+bool looks_like_project(std::filesystem::path const& path)
 {
-    if (path.extension() == std::format(".{}", projectExtension))
+    if (path.extension() == std::format(".{}", project_extension))
         return true;
     std::ifstream file(path, std::ios::binary);
     char c = 0;
@@ -76,15 +76,15 @@ bool looksLikeProject(std::filesystem::path const& path)
     return false;
 }
 
-std::filesystem::path withProjectExtension(std::filesystem::path path)
+std::filesystem::path with_project_extension(std::filesystem::path path)
 {
     if (path.extension().empty())
-        path += std::format(".{}", projectExtension);
+        path += std::format(".{}", project_extension);
     return path;
 }
 
 // File name suggested for a new project, from the simulation title.
-std::string suggestedName(std::string_view title)
+std::string suggested_name(std::string_view title)
 {
     std::string name;
     for (char const c : title)
@@ -97,7 +97,7 @@ std::string suggestedName(std::string_view title)
     }
     if (name.empty())
         name = "simulation";
-    return std::format("{}.{}", name, projectExtension);
+    return std::format("{}.{}", name, project_extension);
 }
 
 } // namespace
@@ -106,21 +106,21 @@ std::string suggestedName(std::string_view title)
 // Opening
 // ---------------------------------------------------------------------------
 
-bool Application::openFile(std::filesystem::path const& path)
+bool Application::open_file(std::filesystem::path const& path)
 {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec))
     {
-        log(LogMessage::Level::Error, std::format("File not found: {}", toUtf8(path)));
+        log(LogMessage::Level::Error, std::format("File not found: {}", to_utf8(path)));
         return false;
     }
-    return looksLikeProject(path) ? openProject(path) : openReboundFile(path);
+    return looks_like_project(path) ? open_project(path) : open_rebound_file(path);
 }
 
-bool Application::openProject(std::filesystem::path const& path)
+bool Application::open_project(std::filesystem::path const& path)
 {
     std::vector<std::string> notes;
-    auto project = loadProject(path, notes);
+    auto project = load_project(path, notes);
     if (!project)
     {
         log(LogMessage::Level::Error, project.error());
@@ -137,109 +137,109 @@ bool Application::openProject(std::filesystem::path const& path)
     }
     if (!simulation)
     {
-        auto built = Simulation::create(project->appliedSetup);
+        auto built = Simulation::create(project->applied_setup);
         if (!built)
         {
-            log(LogMessage::Level::Error, std::format("Cannot open {}: {}", toUtf8(path), built.error()));
+            log(LogMessage::Level::Error, std::format("Cannot open {}: {}", to_utf8(path), built.error()));
             return false;
         }
         simulation = std::move(*built);
     }
 
-    adoptSimulation(std::move(*simulation), project->setup, project->appliedSetup);
+    adopt_simulation(std::move(*simulation), project->setup, project->applied_setup);
     try
     {
-        loadGuiState(project->gui);
+        load_gui_state(project->gui);
     }
     catch (std::exception const& e)
     {
         notes.push_back(std::format("Some interface settings could not be restored: {}", e.what()));
     }
-    projectPath_ = path;
-    markSaved();
+    m_project_path = path;
+    mark_saved();
 
     for (auto& note : notes)
         log(LogMessage::Level::Warning, std::move(note));
-    log(LogMessage::Level::Info, std::format("Opened project {} (t = {:.10g}, N = {})", toUtf8(path), simulation_->time(), simulation_->size()));
+    log(LogMessage::Level::Info, std::format("Opened project {} (t = {:.10g}, N = {})", to_utf8(path), m_simulation->time(), m_simulation->size()));
     return true;
 }
 
-bool Application::openReboundFile(std::filesystem::path const& path)
+bool Application::open_rebound_file(std::filesystem::path const& path)
 {
-    auto loaded = Simulation::loadFromFile(path);
+    auto loaded = Simulation::load_from_file(path);
     if (!loaded)
     {
         log(LogMessage::Level::Error, loaded.error());
         return false;
     }
     auto setup = loaded->setup;
-    adoptSimulation(std::move(loaded->simulation), setup, std::move(setup));
-    projectPath_.reset(); // a new, untitled project
-    markSaved();
+    adopt_simulation(std::move(loaded->simulation), setup, std::move(setup));
+    m_project_path.reset(); // a new, untitled project
+    mark_saved();
     for (auto& note : loaded->notes)
         log(LogMessage::Level::Warning, std::move(note));
-    log(LogMessage::Level::Info, std::format("Opened {} (t = {:.10g}, N = {})", toUtf8(path), simulation_->time(), simulation_->size()));
+    log(LogMessage::Level::Info, std::format("Opened {} (t = {:.10g}, N = {})", to_utf8(path), m_simulation->time(), m_simulation->size()));
     return true;
 }
 
-void Application::openDialog()
+void Application::open_dialog()
 {
     if (!fileDialog::available())
     {
-        typedProjectPath_ = projectPath_ ? toUtf8(*projectPath_) : std::string {};
-        pathPopupSaves_ = false;
-        openPathPopup_ = true;
+        m_typed_project_path = m_project_path ? to_utf8(*m_project_path) : std::string {};
+        m_path_popup_saves = false;
+        m_open_path_popup = true;
         return;
     }
-    auto const start = projectPath_ ? projectPath_->parent_path() : std::filesystem::path {};
-    auto const result = fileDialog::open("Open a project or a REBOUND file", openFilters, start);
+    auto const start = m_project_path ? m_project_path->parent_path() : std::filesystem::path {};
+    auto const result = fileDialog::open("Open a project or a REBOUND file", open_filters, start);
     if (!result)
         log(LogMessage::Level::Error, result.error());
     else if (*result)
-        openFile(**result);
+        open_file(**result);
 }
 
 // ---------------------------------------------------------------------------
 // Saving
 // ---------------------------------------------------------------------------
 
-bool Application::saveProjectTo(std::filesystem::path const& path)
+bool Application::save_project_to(std::filesystem::path const& path)
 {
     Project project;
-    project.setup = setup_;
-    project.appliedSetup = appliedSetup_;
-    if (simulation_)
-        project.capture(*simulation_);
-    project.gui = saveGuiState();
+    project.setup = m_setup;
+    project.applied_setup = m_applied_setup;
+    if (m_simulation)
+        project.capture(*m_simulation);
+    project.gui = save_gui_state();
 
-    if (auto const result = rgui::saveProject(path, project); !result)
+    if (auto const result = rgui::save_project(path, project); !result)
     {
         log(LogMessage::Level::Error, result.error());
         return false;
     }
-    projectPath_ = path;
-    markSaved();
-    log(LogMessage::Level::Info, std::format("Saved project {}{}", toUtf8(path), simulation_ ? std::format(" (t = {:.10g})", simulation_->time()) : ""));
+    m_project_path = path;
+    mark_saved();
+    log(LogMessage::Level::Info, std::format("Saved project {}{}", to_utf8(path), m_simulation ? std::format(" (t = {:.10g})", m_simulation->time()) : ""));
     return true;
 }
 
-bool Application::saveProject()
+bool Application::save_project()
 {
-    return projectPath_ ? saveProjectTo(*projectPath_) : saveProjectAs();
+    return m_project_path ? save_project_to(*m_project_path) : save_project_as();
 }
 
-bool Application::saveProjectAs()
+bool Application::save_project_as()
 {
-    auto const suggested = projectPath_ ? *projectPath_
-                                        : std::filesystem::current_path() / suggestedName(appliedSetup_.title);
+    auto const suggested = m_project_path ? *m_project_path
+                                        : std::filesystem::current_path() / suggested_name(m_applied_setup.title);
     if (!fileDialog::available())
     {
-        typedProjectPath_ = toUtf8(suggested);
-        pathPopupSaves_ = true;
-        openPathPopup_ = true;
+        m_typed_project_path = to_utf8(suggested);
+        m_path_popup_saves = true;
+        m_open_path_popup = true;
         return false;
     }
-    auto const result = fileDialog::save("Save project", projectFilters, suggested);
+    auto const result = fileDialog::save("Save project", project_filters, suggested);
     if (!result)
     {
         log(LogMessage::Level::Error, result.error());
@@ -247,246 +247,246 @@ bool Application::saveProjectAs()
     }
     if (!*result)
         return false; // cancelled
-    return saveProjectTo(withProjectExtension(**result));
+    return save_project_to(with_project_extension(**result));
 }
 
 // ---------------------------------------------------------------------------
 // Interface state stored in projects
 // ---------------------------------------------------------------------------
 
-json Application::saveGuiState() const
+json Application::save_gui_state() const
 {
-    json time = json::array(), energy = json::array(), angularMomentum = json::array();
-    for (auto const& sample : diagnostics_)
+    json time = json::array(), energy = json::array(), angular_momentum = json::array();
+    for (auto const& sample : m_diagnostics)
     {
-        time.push_back(jsonFloat(sample.time));
-        energy.push_back(jsonFloat(sample.log10EnergyError));
-        angularMomentum.push_back(jsonFloat(sample.log10AngularMomentumError));
+        time.push_back(json_float(sample.time));
+        energy.push_back(json_float(sample.log10_energy_error));
+        angular_momentum.push_back(json_float(sample.log10_angular_momentum_error));
     }
     return {
-        { "view", viewport_.saveState() },
-        { "selected", viewport_.selected ? json(*viewport_.selected) : json(nullptr) },
+        { "view", m_viewport.save_state() },
+        { "selected", m_viewport.selected ? json(*m_viewport.selected) : json(nullptr) },
         { "playback",
-            { { "speed", speed_ }, { "maxSpeed", maxSpeed_ }, { "stopAtEnabled", stopAtEnabled_ },
-                { "stopAt", stopAt_ } } },
+            { { "speed", m_speed }, { "maxSpeed", m_max_speed }, { "stopAtEnabled", m_stop_at_enabled },
+                { "stopAt", m_stop_at } } },
         { "diagnostics",
             { { "time", std::move(time) }, { "log10EnergyError", std::move(energy) },
-                { "log10AngularMomentumError", std::move(angularMomentum) } } },
+                { "log10AngularMomentumError", std::move(angular_momentum) } } },
         { "export",
             {
-                { "binaryPath", binaryPath_ },
-                { "archivePath", archivePath_ },
-                { "archiveInterval", archiveInterval_ },
-                { "csvPath", csvPath_ },
-                { "csvInterval", csvInterval_ },
-                { "csvOrbitalElements", csvOrbitalElements_ },
-                { "framesDirectory", framesDirectory_ },
-                { "simTimePerFrame", simTimePerFrame_ },
-                { "screenshotPath", screenshotPath_ },
-                { "codeLanguage", codeLanguage_ == 0 ? "python" : "c" },
-                { "codeSource", codeSource_ == 0 ? "initial" : "current" },
-                { "codeIntegrateUntil", codeIntegrateUntil_ },
+                { "binaryPath", m_binary_path },
+                { "archivePath", m_archive_path },
+                { "archiveInterval", m_archive_interval },
+                { "csvPath", m_csv_path },
+                { "csvInterval", m_csv_interval },
+                { "csvOrbitalElements", m_csv_orbital_elements },
+                { "framesDirectory", m_frames_directory },
+                { "simTimePerFrame", m_sim_time_per_frame },
+                { "screenshotPath", m_screenshot_path },
+                { "codeLanguage", m_code_language == 0 ? "python" : "c" },
+                { "codeSource", m_code_source == 0 ? "initial" : "current" },
+                { "codeIntegrateUntil", m_code_integrate_until },
             } },
-        { "presetIndex", setupPanel_.presetIndex },
+        { "presetIndex", m_setup_panel.preset_index },
     };
 }
 
-void Application::loadGuiState(json const& state)
+void Application::load_gui_state(json const& state)
 {
     if (!state.is_object())
         return;
-    auto const* simulation = simulation_ ? &*simulation_ : nullptr;
+    auto const* simulation = m_simulation ? &*m_simulation : nullptr;
     if (auto const it = state.find("view"); it != state.end())
-        viewport_.loadState(*it, simulation);
+        m_viewport.load_state(*it, simulation);
     if (auto const it = state.find("selected"); it != state.end() && it->is_number_unsigned() && simulation
         && it->get<std::size_t>() < simulation->size())
-        viewport_.selected = it->get<std::size_t>();
+        m_viewport.selected = it->get<std::size_t>();
     if (auto const it = state.find("playback"); it != state.end())
     {
-        read(*it, "speed", speed_);
-        read(*it, "maxSpeed", maxSpeed_);
-        read(*it, "stopAtEnabled", stopAtEnabled_);
-        read(*it, "stopAt", stopAt_);
+        read(*it, "speed", m_speed);
+        read(*it, "maxSpeed", m_max_speed);
+        read(*it, "stopAtEnabled", m_stop_at_enabled);
+        read(*it, "stopAt", m_stop_at);
     }
     if (auto const it = state.find("diagnostics"); it != state.end())
     {
-        std::vector<float> time, energy, angularMomentum;
+        std::vector<float> time, energy, angular_momentum;
         read(*it, "time", time);
         read(*it, "log10EnergyError", energy);
-        read(*it, "log10AngularMomentumError", angularMomentum);
-        if (time.size() == energy.size() && time.size() == angularMomentum.size() && !time.empty())
+        read(*it, "log10AngularMomentumError", angular_momentum);
+        if (time.size() == energy.size() && time.size() == angular_momentum.size() && !time.empty())
         {
-            diagnostics_.clear();
+            m_diagnostics.clear();
             for (std::size_t i = 0; i < time.size(); ++i)
-                diagnostics_.push_back({ time[i], energy[i], angularMomentum[i] });
-            sampleDiagnostics(true); // current values, after the stored history
+                m_diagnostics.push_back({ time[i], energy[i], angular_momentum[i] });
+            sample_diagnostics(true); // current values, after the stored history
         }
     }
     if (auto const it = state.find("export"); it != state.end())
     {
         auto const& e = *it;
-        read(e, "binaryPath", binaryPath_);
-        read(e, "archivePath", archivePath_);
-        read(e, "archiveInterval", archiveInterval_);
-        read(e, "csvPath", csvPath_);
-        read(e, "csvInterval", csvInterval_);
-        read(e, "csvOrbitalElements", csvOrbitalElements_);
-        read(e, "framesDirectory", framesDirectory_);
-        read(e, "simTimePerFrame", simTimePerFrame_);
-        read(e, "screenshotPath", screenshotPath_);
+        read(e, "binaryPath", m_binary_path);
+        read(e, "archivePath", m_archive_path);
+        read(e, "archiveInterval", m_archive_interval);
+        read(e, "csvPath", m_csv_path);
+        read(e, "csvInterval", m_csv_interval);
+        read(e, "csvOrbitalElements", m_csv_orbital_elements);
+        read(e, "framesDirectory", m_frames_directory);
+        read(e, "simTimePerFrame", m_sim_time_per_frame);
+        read(e, "screenshotPath", m_screenshot_path);
         if (auto const language = e.find("codeLanguage"); language != e.end() && language->is_string())
-            codeLanguage_ = language->get<std::string>() == "c" ? 1 : 0;
+            m_code_language = language->get<std::string>() == "c" ? 1 : 0;
         if (auto const source = e.find("codeSource"); source != e.end() && source->is_string())
-            codeSource_ = source->get<std::string>() == "current" ? 1 : 0;
-        read(e, "codeIntegrateUntil", codeIntegrateUntil_);
-        code_.clear();
+            m_code_source = source->get<std::string>() == "current" ? 1 : 0;
+        read(e, "codeIntegrateUntil", m_code_integrate_until);
+        m_code.clear();
     }
-    read(state, "presetIndex", setupPanel_.presetIndex);
+    read(state, "presetIndex", m_setup_panel.preset_index);
 }
 
 // ---------------------------------------------------------------------------
 // Unsaved changes
 // ---------------------------------------------------------------------------
 
-void Application::markSaved()
+void Application::mark_saved()
 {
-    saved_.setup = setup_;
-    saved_.appliedSetup = appliedSetup_;
-    saved_.steps = simulation_ ? simulation_->stepsDone() : 0;
-    saved_.time = simulation_ ? simulation_->time() : 0.0;
-    saved_.particles = simulation_ ? simulation_->size() : 0;
+    m_saved.setup = m_setup;
+    m_saved.applied_setup = m_applied_setup;
+    m_saved.steps = m_simulation ? m_simulation->steps_done() : 0;
+    m_saved.time = m_simulation ? m_simulation->time() : 0.0;
+    m_saved.particles = m_simulation ? m_simulation->size() : 0;
 }
 
-bool Application::hasUnsavedChanges() const
+bool Application::has_unsaved_changes() const
 {
-    if (!(setup_ == saved_.setup) || !(appliedSetup_ == saved_.appliedSetup))
+    if (!(m_setup == m_saved.setup) || !(m_applied_setup == m_saved.applied_setup))
         return true;
-    if (!simulation_)
+    if (!m_simulation)
         return false;
-    return simulation_->stepsDone() != saved_.steps || simulation_->time() != saved_.time
-        || simulation_->size() != saved_.particles;
+    return m_simulation->steps_done() != m_saved.steps || m_simulation->time() != m_saved.time
+        || m_simulation->size() != m_saved.particles;
 }
 
-std::string Application::windowTitle() const
+std::string Application::window_title() const
 {
-    auto const name = projectPath_ ? toUtf8(projectPath_->filename()) : std::string("Untitled");
-    return std::format("{}{} - REBOUND GUI", name, hasUnsavedChanges() ? "*" : "");
+    auto const name = m_project_path ? to_utf8(m_project_path->filename()) : std::string("Untitled");
+    return std::format("{}{} - REBOUND GUI", name, has_unsaved_changes() ? "*" : "");
 }
 
-void Application::requestQuit()
+void Application::request_quit()
 {
-    runAfterSaveCheck(PendingAction::Quit);
+    run_after_save_check(PendingAction::Quit);
 }
 
-void Application::runAfterSaveCheck(PendingAction action, std::size_t presetIndex)
+void Application::run_after_save_check(PendingAction action, std::size_t preset_index)
 {
-    pendingAction_ = action;
-    pendingPreset_ = presetIndex;
-    if (hasUnsavedChanges())
+    m_pending_action = action;
+    m_pending_preset = preset_index;
+    if (has_unsaved_changes())
     {
-        running_ = false; // the state to save must not change while the user decides
-        openUnsavedPopup_ = true;
+        m_running = false; // the state to save must not change while the user decides
+        m_open_unsaved_popup = true;
     }
     else
     {
-        runPendingAction();
+        run_pending_action();
     }
 }
 
-void Application::runPendingAction()
+void Application::run_pending_action()
 {
-    auto const action = std::exchange(pendingAction_, PendingAction::None);
+    auto const action = std::exchange(m_pending_action, PendingAction::None);
     switch (action)
     {
     case PendingAction::None:
         break;
     case PendingAction::Quit:
-        quitRequested_ = true;
+        m_quit_requested = true;
         break;
     case PendingAction::Open:
-        openDialog();
+        open_dialog();
         break;
     case PendingAction::NewFromPreset:
-        loadPreset(pendingPreset_);
+        load_preset(m_pending_preset);
         break;
     }
 }
 
-void Application::drawUnsavedChangesPopup()
+void Application::draw_unsaved_changes_popup()
 {
-    constexpr char const* popupName = "Unsaved changes";
-    if (openUnsavedPopup_)
+    constexpr char const* popup_name = "Unsaved changes";
+    if (m_open_unsaved_popup)
     {
-        ImGui::OpenPopup(popupName);
-        openUnsavedPopup_ = false;
+        ImGui::OpenPopup(popup_name);
+        m_open_unsaved_popup = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(popupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (!ImGui::BeginPopupModal(popup_name, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         return;
-    auto const name = projectPath_ ? toUtf8(projectPath_->filename()) : std::string("The current simulation");
+    auto const name = m_project_path ? to_utf8(m_project_path->filename()) : std::string("The current simulation");
     ImGui::Text("%s has unsaved changes.", name.c_str());
     ImGui::TextDisabled("The setup or the state of the simulation changed since it was last saved.");
     ImGui::Spacing();
     if (ImGui::Button("Save"))
     {
         ImGui::CloseCurrentPopup();
-        if (saveProject())
-            runPendingAction();
-        else if (!openPathPopup_) // failed or cancelled (otherwise: waiting for a typed path)
-            pendingAction_ = PendingAction::None;
+        if (save_project())
+            run_pending_action();
+        else if (!m_open_path_popup) // failed or cancelled (otherwise: waiting for a typed path)
+            m_pending_action = PendingAction::None;
     }
     ImGui::SameLine();
     if (ImGui::Button("Discard changes"))
     {
         ImGui::CloseCurrentPopup();
-        runPendingAction();
+        run_pending_action();
     }
     ImGui::SameLine();
     if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
     {
         ImGui::CloseCurrentPopup();
-        pendingAction_ = PendingAction::None;
+        m_pending_action = PendingAction::None;
     }
     ImGui::EndPopup();
 }
 
-void Application::drawPathPopup()
+void Application::draw_path_popup()
 {
-    constexpr char const* popupName = "Project file";
-    if (openPathPopup_)
+    constexpr char const* popup_name = "Project file";
+    if (m_open_path_popup)
     {
-        ImGui::OpenPopup(popupName);
-        openPathPopup_ = false;
+        ImGui::OpenPopup(popup_name);
+        m_open_path_popup = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(popupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (!ImGui::BeginPopupModal(popup_name, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         return;
-    ImGui::TextUnformatted(pathPopupSaves_ ? "Save the project to:" : "Open a project or a REBOUND file:");
+    ImGui::TextUnformatted(m_path_popup_saves ? "Save the project to:" : "Open a project or a REBOUND file:");
     if (ImGui::IsWindowAppearing())
         ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 30.0f);
-    bool const entered = ImGui::InputText("##path", &typedProjectPath_, ImGuiInputTextFlags_EnterReturnsTrue);
-    if ((ImGui::Button("OK") || entered) && !typedProjectPath_.empty())
+    bool const entered = ImGui::InputText("##path", &m_typed_project_path, ImGuiInputTextFlags_EnterReturnsTrue);
+    if ((ImGui::Button("OK") || entered) && !m_typed_project_path.empty())
     {
         ImGui::CloseCurrentPopup();
-        std::filesystem::path const path(typedProjectPath_);
-        if (pathPopupSaves_)
+        std::filesystem::path const path(m_typed_project_path);
+        if (m_path_popup_saves)
         {
-            if (saveProjectTo(withProjectExtension(path)))
-                runPendingAction();
+            if (save_project_to(with_project_extension(path)))
+                run_pending_action();
             else
-                pendingAction_ = PendingAction::None;
+                m_pending_action = PendingAction::None;
         }
         else
         {
-            openFile(path);
+            open_file(path);
         }
     }
     ImGui::SameLine();
     if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
     {
         ImGui::CloseCurrentPopup();
-        pendingAction_ = PendingAction::None;
+        m_pending_action = PendingAction::None;
     }
     ImGui::EndPopup();
 }
@@ -495,8 +495,8 @@ void Application::drawPathPopup()
 // Browse buttons
 // ---------------------------------------------------------------------------
 
-bool Application::browseButton(char const* id, std::string& path, BrowseMode mode, char const* filterName,
-    char const* filterSpec)
+bool Application::browse_button(char const* id, std::string& path, BrowseMode mode, char const* filter_name,
+    char const* filter_spec)
 {
     if (!fileDialog::available())
         return false; // paths are typed
@@ -506,21 +506,21 @@ bool Application::browseButton(char const* id, std::string& path, BrowseMode mod
         if (!ImGui::Button(std::format("...{}", id).c_str()))
             return false;
     }
-    std::array const filters { fileDialog::Filter { filterName, filterSpec } };
-    std::span<fileDialog::Filter const> const filterList
-        = filterName ? std::span<fileDialog::Filter const>(filters) : std::span<fileDialog::Filter const> {};
+    std::array const filters { fileDialog::Filter { filter_name, filter_spec } };
+    std::span<fileDialog::Filter const> const filter_list
+        = filter_name ? std::span<fileDialog::Filter const>(filters) : std::span<fileDialog::Filter const> {};
     std::filesystem::path const current(path);
     fileDialog::Result result;
     switch (mode)
     {
     case BrowseMode::Open:
-        result = fileDialog::open("Open", filterList, current);
+        result = fileDialog::open("Open", filter_list, current);
         break;
     case BrowseMode::Save:
-        result = fileDialog::save("Save as", filterList, current);
+        result = fileDialog::save("Save as", filter_list, current);
         break;
     case BrowseMode::Folder:
-        result = fileDialog::pickFolder("Choose a directory", current);
+        result = fileDialog::pick_folder("Choose a directory", current);
         break;
     }
     if (!result)
@@ -530,7 +530,7 @@ bool Application::browseButton(char const* id, std::string& path, BrowseMode mod
     }
     if (!*result)
         return false;
-    path = toUtf8(**result);
+    path = to_utf8(**result);
     return true;
 }
 

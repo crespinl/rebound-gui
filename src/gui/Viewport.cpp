@@ -35,23 +35,23 @@ namespace rgui
 namespace
 {
 
-glm::dvec3 positionOf(reb_particle const& p)
+glm::dvec3 position_of(reb_particle const& p)
 {
     return { p.x, p.y, p.z };
 }
 
-ImU32 toImColor(Color const& c, float alpha = 1.0f)
+ImU32 to_im_color(Color const& c, float alpha = 1.0f)
 {
     return ImGui::GetColorU32(ImVec4(c[0], c[1], c[2], alpha));
 }
 
-ImVec2 toImVec(glm::dvec2 v)
+ImVec2 to_im_vec(glm::dvec2 v)
 {
     return { static_cast<float>(v.x), static_cast<float>(v.y) };
 }
 
 // Largest power of 10 times 1, 2 or 5 below `value`.
-double niceLength(double value)
+double nice_length(double value)
 {
     double const exponent = std::floor(std::log10(value));
     double const base = std::pow(10.0, exponent);
@@ -63,15 +63,15 @@ double niceLength(double value)
     return base;
 }
 
-constexpr std::size_t maxParticlesForAllOrbits = 100;
-constexpr std::size_t maxParticlesForAllLabels = 30;
+constexpr std::size_t max_particles_for_all_orbits = 100;
+constexpr std::size_t max_particles_for_all_labels = 30;
 
 } // namespace
 
-glm::dvec3 Viewport::frameOrigin(Simulation const& simulation) const
+glm::dvec3 Viewport::frame_origin(Simulation const& simulation) const
 {
     auto const particles = simulation.particles();
-    switch (frameCenter)
+    switch (frame_center)
     {
     case FrameCenter::Origin:
         break;
@@ -82,24 +82,24 @@ glm::dvec3 Viewport::frameOrigin(Simulation const& simulation) const
         for (auto const& p : particles)
         {
             mass += p.m;
-            weighted += p.m * positionOf(p);
+            weighted += p.m * position_of(p);
         }
         if (mass > 0.0)
             return weighted / mass;
         break;
     }
     case FrameCenter::Particle:
-        if (followedParticle < particles.size())
-            return positionOf(particles[followedParticle]);
+        if (followed_particle < particles.size())
+            return position_of(particles[followed_particle]);
         break;
     }
     return glm::dvec3 { 0.0 };
 }
 
-glm::dvec3 Viewport::frameVelocity(Simulation const& simulation) const
+glm::dvec3 Viewport::frame_velocity(Simulation const& simulation) const
 {
     auto const particles = simulation.particles();
-    switch (frameCenter)
+    switch (frame_center)
     {
     case FrameCenter::Origin:
         break;
@@ -117,9 +117,9 @@ glm::dvec3 Viewport::frameVelocity(Simulation const& simulation) const
         break;
     }
     case FrameCenter::Particle:
-        if (followedParticle < particles.size())
+        if (followed_particle < particles.size())
         {
-            auto const& p = particles[followedParticle];
+            auto const& p = particles[followed_particle];
             return { p.vx, p.vy, p.vz };
         }
         break;
@@ -129,15 +129,15 @@ glm::dvec3 Viewport::frameVelocity(Simulation const& simulation) const
 
 void Viewport::follow(std::size_t index)
 {
-    followedParticle = index;
-    setFrameCenter(FrameCenter::Particle);
-    camera_.target = glm::dvec3 { 0.0 };
+    followed_particle = index;
+    set_frame_center(FrameCenter::Particle);
+    m_camera.target = glm::dvec3 { 0.0 };
 }
 
-void Viewport::setFrameCenter(FrameCenter center)
+void Viewport::set_frame_center(FrameCenter center)
 {
-    frameCenter = center;
-    clearTrails(); // trails are stored relative to the frame origin
+    frame_center = center;
+    clear_trails(); // trails are stored relative to the frame origin
 }
 
 namespace
@@ -150,21 +150,21 @@ void read(nlohmann::json const& j, char const* key, T& value)
         it->get_to(value);
 }
 
-nlohmann::json vecToJson(glm::dvec3 const& v)
+nlohmann::json vec_to_json(glm::dvec3 const& v)
 {
     return { v.x, v.y, v.z };
 }
 
-glm::dvec3 vecFromJson(nlohmann::json const& j)
+glm::dvec3 vec_from_json(nlohmann::json const& j)
 {
     return { j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>() };
 }
 
-constexpr std::array frameCenterNames { "origin", "com", "particle" };
-constexpr std::array orbitPrimaryNames { "heliocentric", "jacobi" };
+constexpr std::array frame_center_names { "origin", "com", "particle" };
+constexpr std::array orbit_primary_names { "heliocentric", "jacobi" };
 
 template<typename E, std::size_t N>
-void readEnum(nlohmann::json const& j, char const* key, E& value, std::array<char const*, N> const& names)
+void read_enum(nlohmann::json const& j, char const* key, E& value, std::array<char const*, N> const& names)
 {
     auto const it = j.find(key);
     if (it == j.end() || !it->is_string())
@@ -176,124 +176,124 @@ void readEnum(nlohmann::json const& j, char const* key, E& value, std::array<cha
 
 } // namespace
 
-nlohmann::json Viewport::saveState() const
+nlohmann::json Viewport::save_state() const
 {
     nlohmann::json trails = nlohmann::json::array();
-    for (auto const& trail : trails_)
+    for (auto const& trail : m_trails)
     {
         nlohmann::json points = nlohmann::json::array();
         for (auto const& p : trail.points)
-            points.push_back(vecToJson(p));
-        trails.push_back({ { "points", std::move(points) }, { "lastSample", trail.lastSample },
-            { "lastDirection", vecToJson(trail.lastDirection) }, { "turnRate", trail.turnRate } });
+            points.push_back(vec_to_json(p));
+        trails.push_back({ { "points", std::move(points) }, { "lastSample", trail.last_sample },
+            { "lastDirection", vec_to_json(trail.last_direction) }, { "turnRate", trail.turn_rate } });
     }
     return {
         { "settings",
             {
-                { "showTrails", settings.showTrails },
-                { "trailsForTestParticles", settings.trailsForTestParticles },
-                { "trailOrbits", jsonFloat(settings.trailOrbits) },
-                { "pointsPerOrbit", settings.pointsPerOrbit },
-                { "showOrbits", settings.showOrbits },
-                { "orbitPrimary", orbitPrimaryNames[static_cast<std::size_t>(settings.orbitPrimary)] },
-                { "showGrid", settings.showGrid },
-                { "showLabels", settings.showLabels },
-                { "showAxes", settings.showAxes },
-                { "pointSize", jsonFloat(settings.pointSize) },
-                { "radiusScale", jsonFloat(settings.radiusScale) },
+                { "showTrails", settings.show_trails },
+                { "trailsForTestParticles", settings.trails_for_test_particles },
+                { "trailOrbits", json_float(settings.trail_orbits) },
+                { "pointsPerOrbit", settings.points_per_orbit },
+                { "showOrbits", settings.show_orbits },
+                { "orbitPrimary", orbit_primary_names[static_cast<std::size_t>(settings.orbit_primary)] },
+                { "showGrid", settings.show_grid },
+                { "showLabels", settings.show_labels },
+                { "showAxes", settings.show_axes },
+                { "pointSize", json_float(settings.point_size) },
+                { "radiusScale", json_float(settings.radius_scale) },
             } },
         { "camera",
             {
-                { "target", vecToJson(camera_.target) },
-                { "distance", camera_.distance },
-                { "yaw", camera_.yaw },
-                { "pitch", camera_.pitch },
-                { "fovY", camera_.fovY },
-                { "orthographic", camera_.orthographic },
+                { "target", vec_to_json(m_camera.target) },
+                { "distance", m_camera.distance },
+                { "yaw", m_camera.yaw },
+                { "pitch", m_camera.pitch },
+                { "fovY", m_camera.fov_y },
+                { "orthographic", m_camera.orthographic },
             } },
-        { "frameCenter", frameCenterNames[static_cast<std::size_t>(frameCenter)] },
-        { "followedParticle", followedParticle },
+        { "frameCenter", frame_center_names[static_cast<std::size_t>(frame_center)] },
+        { "followedParticle", followed_particle },
         { "trails", std::move(trails) },
     };
 }
 
-void Viewport::loadState(nlohmann::json const& state, Simulation const* simulation)
+void Viewport::load_state(nlohmann::json const& state, Simulation const* simulation)
 {
     if (auto const it = state.find("settings"); it != state.end())
     {
         auto const& s = *it;
-        read(s, "showTrails", settings.showTrails);
-        read(s, "trailsForTestParticles", settings.trailsForTestParticles);
-        read(s, "trailOrbits", settings.trailOrbits);
-        read(s, "pointsPerOrbit", settings.pointsPerOrbit);
-        read(s, "showOrbits", settings.showOrbits);
-        readEnum(s, "orbitPrimary", settings.orbitPrimary, orbitPrimaryNames);
-        read(s, "showGrid", settings.showGrid);
-        read(s, "showLabels", settings.showLabels);
-        read(s, "showAxes", settings.showAxes);
-        read(s, "pointSize", settings.pointSize);
-        read(s, "radiusScale", settings.radiusScale);
+        read(s, "showTrails", settings.show_trails);
+        read(s, "trailsForTestParticles", settings.trails_for_test_particles);
+        read(s, "trailOrbits", settings.trail_orbits);
+        read(s, "pointsPerOrbit", settings.points_per_orbit);
+        read(s, "showOrbits", settings.show_orbits);
+        read_enum(s, "orbitPrimary", settings.orbit_primary, orbit_primary_names);
+        read(s, "showGrid", settings.show_grid);
+        read(s, "showLabels", settings.show_labels);
+        read(s, "showAxes", settings.show_axes);
+        read(s, "pointSize", settings.point_size);
+        read(s, "radiusScale", settings.radius_scale);
     }
     if (auto const it = state.find("camera"); it != state.end())
     {
         auto const& c = *it;
         if (auto const target = c.find("target"); target != c.end())
-            camera_.target = vecFromJson(*target);
-        read(c, "distance", camera_.distance);
-        read(c, "yaw", camera_.yaw);
-        read(c, "pitch", camera_.pitch);
-        read(c, "fovY", camera_.fovY);
-        read(c, "orthographic", camera_.orthographic);
+            m_camera.target = vec_from_json(*target);
+        read(c, "distance", m_camera.distance);
+        read(c, "yaw", m_camera.yaw);
+        read(c, "pitch", m_camera.pitch);
+        read(c, "fovY", m_camera.fov_y);
+        read(c, "orthographic", m_camera.orthographic);
     }
-    readEnum(state, "frameCenter", frameCenter, frameCenterNames);
-    read(state, "followedParticle", followedParticle);
+    read_enum(state, "frameCenter", frame_center, frame_center_names);
+    read(state, "followedParticle", followed_particle);
     std::size_t const count = simulation ? simulation->size() : 0;
-    if (frameCenter == FrameCenter::Particle && followedParticle >= count)
-        frameCenter = FrameCenter::CenterOfMass;
+    if (frame_center == FrameCenter::Particle && followed_particle >= count)
+        frame_center = FrameCenter::CenterOfMass;
 
-    clearTrails();
+    clear_trails();
     if (auto const it = state.find("trails"); it != state.end() && it->is_array() && it->size() == count)
     {
-        trails_.resize(count);
+        m_trails.resize(count);
         for (std::size_t i = 0; i < count; ++i)
         {
             auto const& t = (*it)[i];
-            auto& trail = trails_[i];
+            auto& trail = m_trails[i];
             for (auto const& p : t.at("points"))
-                trail.points.push_back(vecFromJson(p));
-            read(t, "lastSample", trail.lastSample);
+                trail.points.push_back(vec_from_json(p));
+            read(t, "lastSample", trail.last_sample);
             if (auto const direction = t.find("lastDirection"); direction != t.end())
-                trail.lastDirection = vecFromJson(*direction);
-            read(t, "turnRate", trail.turnRate);
+                trail.last_direction = vec_from_json(*direction);
+            read(t, "turnRate", trail.turn_rate);
         }
     }
     if (simulation)
-        recordTrails(*simulation);
+        record_trails(*simulation);
 }
 
-void Viewport::clearTrails()
+void Viewport::clear_trails()
 {
-    trails_.clear();
-    nextSampleSpan_ = 0.0;
+    m_trails.clear();
+    m_next_sample_span = 0.0;
 }
 
-void Viewport::updateTrailSampling(Simulation const& simulation)
+void Viewport::update_trail_sampling(Simulation const& simulation)
 {
     auto const particles = simulation.particles();
-    if (trails_.size() != particles.size())
+    if (m_trails.size() != particles.size())
     {
         // Particles were added, removed or merged: indices are no longer valid.
-        trails_.assign(particles.size(), {});
+        m_trails.assign(particles.size(), {});
     }
-    if (!settings.showTrails || particles.empty())
+    if (!settings.show_trails || particles.empty())
     {
-        nextSampleSpan_ = std::numeric_limits<double>::infinity();
+        m_next_sample_span = std::numeric_limits<double>::infinity();
         return;
     }
 
-    double const pointsPerOrbit = std::max(settings.pointsPerOrbit, 4);
-    double const G = simulation.raw().G;
-    std::size_t const nActive = simulation.raw().N_active;
+    double const points_per_orbit = std::max(settings.points_per_orbit, 4);
+    double const g = simulation.raw().G;
+    std::size_t const n_active = simulation.raw().N_active;
 
     // The osculating (Jacobi) period caps the time between two samples. The
     // main criterion is geometric (see sampleTrails), because osculating
@@ -302,130 +302,130 @@ void Viewport::updateTrailSampling(Simulation const& simulation)
     for (std::size_t i = 0; i < particles.size(); ++i)
     {
         auto const& p = particles[i];
-        auto& trail = trails_[i];
+        auto& trail = m_trails[i];
         trail.enabled = true;
-        trail.maxInterval = std::numeric_limits<double>::infinity();
+        trail.max_interval = std::numeric_limits<double>::infinity();
         if (i == 0)
             continue;
         int err = 0;
-        auto const orbit = reb_orbit_from_particle_err(G, p, com, &err);
+        auto const orbit = reb_orbit_from_particle_err(g, p, com, &err);
         com = reb_particle_com_of_pair(com, p);
-        if ((i >= nActive || p.m == 0.0) && !settings.trailsForTestParticles)
+        if ((i >= n_active || p.m == 0.0) && !settings.trails_for_test_particles)
         {
             trail.enabled = false;
             trail.points.clear();
             continue;
         }
         if (err == 0 && orbit.e < 1.0 && std::isfinite(orbit.P) && orbit.P > 0.0)
-            trail.maxInterval = orbit.P / pointsPerOrbit;
+            trail.max_interval = orbit.P / points_per_orbit;
     }
 }
 
-double Viewport::sampleTrails(Simulation const& simulation)
+double Viewport::sample_trails(Simulation const& simulation)
 {
     auto const particles = simulation.particles();
-    nextSampleSpan_ = std::numeric_limits<double>::infinity();
-    if (!settings.showTrails || trails_.size() != particles.size())
-        return nextSampleSpan_;
+    m_next_sample_span = std::numeric_limits<double>::infinity();
+    if (!settings.show_trails || m_trails.size() != particles.size())
+        return m_next_sample_span;
 
     double const t = simulation.time();
-    double const turnPerSample = 2.0 * std::numbers::pi / std::max(settings.pointsPerOrbit, 4);
-    auto const maxPoints = static_cast<std::size_t>(
-        std::clamp(std::ceil(settings.trailOrbits * static_cast<float>(settings.pointsPerOrbit)), 2.0f, 100000.0f));
-    auto const origin = frameOrigin(simulation);
-    auto const originVelocity = frameVelocity(simulation);
+    double const turn_per_sample = 2.0 * std::numbers::pi / std::max(settings.points_per_orbit, 4);
+    auto const max_points = static_cast<std::size_t>(
+        std::clamp(std::ceil(settings.trail_orbits * static_cast<float>(settings.points_per_orbit)), 2.0f, 100000.0f));
+    auto const origin = frame_origin(simulation);
+    auto const origin_velocity = frame_velocity(simulation);
 
     for (std::size_t i = 0; i < particles.size(); ++i)
     {
-        auto& trail = trails_[i];
+        auto& trail = m_trails[i];
         if (!trail.enabled)
             continue;
         auto const& p = particles[i];
-        glm::dvec3 const velocity = glm::dvec3 { p.vx, p.vy, p.vz } - originVelocity;
+        glm::dvec3 const velocity = glm::dvec3 { p.vx, p.vy, p.vz } - origin_velocity;
         double const speed = glm::length(velocity);
-        glm::dvec3 const direction = speed > 0.0 ? velocity / speed : trail.lastDirection;
+        glm::dvec3 const direction = speed > 0.0 ? velocity / speed : trail.last_direction;
 
-        bool const first = trail.points.empty() || t < trail.lastSample;
-        double const elapsed = t - trail.lastSample;
-        double const turned = first ? 0.0 : std::acos(std::clamp(glm::dot(direction, trail.lastDirection), -1.0, 1.0));
+        bool const first = trail.points.empty() || t < trail.last_sample;
+        double const elapsed = t - trail.last_sample;
+        double const turned = first ? 0.0 : std::acos(std::clamp(glm::dot(direction, trail.last_direction), -1.0, 1.0));
         // Steps do not land exactly on the thresholds: small tolerance.
-        bool const due = first || turned >= 0.999 * turnPerSample || elapsed >= 0.999 * trail.maxInterval;
+        bool const due = first || turned >= 0.999 * turn_per_sample || elapsed >= 0.999 * trail.max_interval;
 
         if (due)
         {
             if (first)
             {
                 trail.points.clear();
-                trail.turnRate = 0.0;
+                trail.turn_rate = 0.0;
             }
             else if (elapsed > 0.0)
             {
-                trail.turnRate = turned / elapsed;
+                trail.turn_rate = turned / elapsed;
             }
-            trail.points.push_back(positionOf(p) - origin);
-            trail.lastSample = t;
-            trail.lastDirection = direction;
-            while (trail.points.size() > maxPoints)
+            trail.points.push_back(position_of(p) - origin);
+            trail.last_sample = t;
+            trail.last_direction = direction;
+            while (trail.points.size() > max_points)
                 trail.points.pop_front();
         }
 
         // When should the integrator stop next for this particle?
-        double const sinceSample = t - trail.lastSample;
-        double const turnedSinceSample = due ? 0.0 : turned;
-        double span = trail.maxInterval - sinceSample;
-        if (trail.turnRate > 0.0)
+        double const since_sample = t - trail.last_sample;
+        double const turned_since_sample = due ? 0.0 : turned;
+        double span = trail.max_interval - since_sample;
+        if (trail.turn_rate > 0.0)
             // Safety factor: the turning rate can increase (close encounters).
-            span = std::min(span, 0.7 * (turnPerSample - turnedSinceSample) / trail.turnRate);
-        else if (!std::isfinite(trail.maxInterval))
+            span = std::min(span, 0.7 * (turn_per_sample - turned_since_sample) / trail.turn_rate);
+        else if (!std::isfinite(trail.max_interval))
             span = 0.0; // turning rate unknown yet: take one step and measure it
-        nextSampleSpan_ = std::min(nextSampleSpan_, std::max(span, 0.0));
+        m_next_sample_span = std::min(m_next_sample_span, std::max(span, 0.0));
     }
-    return nextSampleSpan_;
+    return m_next_sample_span;
 }
 
-void Viewport::recordTrails(Simulation const& simulation)
+void Viewport::record_trails(Simulation const& simulation)
 {
-    updateTrailSampling(simulation);
-    sampleTrails(simulation);
+    update_trail_sampling(simulation);
+    sample_trails(simulation);
 }
 
-double Viewport::trailSampleInterval() const
+double Viewport::trail_sample_interval() const
 {
-    return nextSampleSpan_;
+    return m_next_sample_span;
 }
 
-void Viewport::frameAll(Simulation const& simulation)
+void Viewport::frame_all(Simulation const& simulation)
 {
-    auto const origin = frameOrigin(simulation);
+    auto const origin = frame_origin(simulation);
     double extent = 0.0;
     for (auto const& p : simulation.particles())
-        extent = std::max(extent, glm::length(positionOf(p) - origin));
+        extent = std::max(extent, glm::length(position_of(p) - origin));
     if (extent <= 0.0)
         extent = 1.0;
-    camera_.target = glm::dvec3 { 0.0 };
-    camera_.distance = 1.3 * extent / std::tan(camera_.fovY / 2.0);
+    m_camera.target = glm::dvec3 { 0.0 };
+    m_camera.distance = 1.3 * extent / std::tan(m_camera.fov_y / 2.0);
 }
 
-void Viewport::handleInput(Simulation const* simulation, ImVec2 canvasSize)
+void Viewport::handle_input(Simulation const* simulation, ImVec2 canvas_size)
 {
     auto& io = ImGui::GetIO();
-    ImGui::InvisibleButton("canvas", canvasSize,
+    ImGui::InvisibleButton("canvas", canvas_size,
         ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     bool const hovered = ImGui::IsItemHovered();
     bool const active = ImGui::IsItemActive();
 
     if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left) && !io.KeyShift)
     {
-        constexpr double radiansPerPixel = 0.006;
-        camera_.orbit(-io.MouseDelta.x * radiansPerPixel, io.MouseDelta.y * radiansPerPixel);
+        constexpr double radians_per_pixel = 0.006;
+        m_camera.orbit(-io.MouseDelta.x * radians_per_pixel, io.MouseDelta.y * radians_per_pixel);
     }
     bool const panning = ImGui::IsMouseDragging(ImGuiMouseButton_Right)
         || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)
         || (ImGui::IsMouseDragging(ImGuiMouseButton_Left) && io.KeyShift);
     if (active && panning)
-        camera_.pan({ io.MouseDelta.x, io.MouseDelta.y }, canvasSize.y);
+        m_camera.pan({ io.MouseDelta.x, io.MouseDelta.y }, canvas_size.y);
     if (hovered && io.MouseWheel != 0.0f)
-        camera_.zoom(std::pow(0.85, static_cast<double>(io.MouseWheel)));
+        m_camera.zoom(std::pow(0.85, static_cast<double>(io.MouseWheel)));
 
     // Click (without drag) selects the closest particle under the cursor.
     if (hovered && simulation && ImGui::IsMouseReleased(ImGuiMouseButton_Left)
@@ -433,15 +433,15 @@ void Viewport::handleInput(Simulation const* simulation, ImVec2 canvasSize)
         && ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).y == 0.0f)
     {
         std::optional<std::size_t> best;
-        float bestDistance = 0.0f;
-        for (auto const& sp : screenParticles_)
+        float best_distance = 0.0f;
+        for (auto const& sp : m_screen_particles)
         {
             ImVec2 const d = sp.position - io.MousePos;
             float const distance = std::sqrt(d.x * d.x + d.y * d.y);
-            if (distance <= std::max(sp.radius, 8.0f) && (!best || distance < bestDistance))
+            if (distance <= std::max(sp.radius, 8.0f) && (!best || distance < best_distance))
             {
                 best = sp.index;
-                bestDistance = distance;
+                best_distance = distance;
             }
         }
         selected = best;
@@ -461,76 +461,76 @@ void Viewport::draw(Simulation const* simulation)
         return;
     }
 
-    ImVec2 const canvasMin = ImGui::GetCursorScreenPos();
+    ImVec2 const canvas_min = ImGui::GetCursorScreenPos();
     ImVec2 const available = ImGui::GetContentRegionAvail();
-    ImVec2 const canvasSize { std::max(available.x, 16.0f), std::max(available.y, 16.0f) };
-    ImVec2 const canvasMax = canvasMin + canvasSize;
-    canvasMin_ = canvasMin;
-    canvasMax_ = canvasMax;
+    ImVec2 const canvas_size { std::max(available.x, 16.0f), std::max(available.y, 16.0f) };
+    ImVec2 const canvas_max = canvas_min + canvas_size;
+    m_canvas_min = canvas_min;
+    m_canvas_max = canvas_max;
 
-    handleInput(simulation, canvasSize);
-    camera_.setViewport({ canvasMin.x, canvasMin.y }, { canvasSize.x, canvasSize.y });
+    handle_input(simulation, canvas_size);
+    m_camera.set_viewport({ canvas_min.x, canvas_min.y }, { canvas_size.x, canvas_size.y });
 
     ImDrawList& draw = *ImGui::GetWindowDrawList();
-    draw.PushClipRect(canvasMin, canvasMax, true);
-    draw.AddRectFilled(canvasMin, canvasMax, IM_COL32(8, 10, 18, 255));
+    draw.PushClipRect(canvas_min, canvas_max, true);
+    draw.AddRectFilled(canvas_min, canvas_max, IM_COL32(8, 10, 18, 255));
 
-    if (settings.showGrid)
-        drawGrid(draw);
+    if (settings.show_grid)
+        draw_grid(draw);
     if (simulation)
     {
-        auto const origin = frameOrigin(*simulation);
-        if (settings.showOrbits)
-            drawOrbits(draw, *simulation, origin);
-        if (settings.showTrails)
-            drawTrails(draw, *simulation);
-        drawParticles(draw, *simulation, origin);
+        auto const origin = frame_origin(*simulation);
+        if (settings.show_orbits)
+            draw_orbits(draw, *simulation, origin);
+        if (settings.show_trails)
+            draw_trails(draw, *simulation);
+        draw_particles(draw, *simulation, origin);
     }
-    if (settings.showAxes)
-        drawAxesGizmo(draw);
-    drawOverlay(draw, simulation);
+    if (settings.show_axes)
+        draw_axes_gizmo(draw);
+    draw_overlay(draw, simulation);
     draw.PopClipRect();
 
     ImGui::End();
 }
 
-void Viewport::drawGrid(ImDrawList& draw) const
+void Viewport::draw_grid(ImDrawList& draw) const
 {
     // Grid in the z = 0 plane around the camera target, spacing adapted to the zoom level.
-    double const spacing = niceLength(camera_.distance / 4.0);
-    constexpr int halfLines = 12;
+    double const spacing = nice_length(m_camera.distance / 4.0);
+    constexpr int half_lines = 12;
     constexpr int segments = 24; // split lines so that parts behind the camera can be skipped
-    glm::dvec2 const center { std::round(camera_.target.x / spacing) * spacing,
-        std::round(camera_.target.y / spacing) * spacing };
-    double const halfSize = spacing * halfLines;
+    glm::dvec2 const center { std::round(m_camera.target.x / spacing) * spacing,
+        std::round(m_camera.target.y / spacing) * spacing };
+    double const half_size = spacing * half_lines;
 
-    auto drawLine = [&](glm::dvec3 a, glm::dvec3 b, ImU32 color) {
+    auto draw_line = [&](glm::dvec3 a, glm::dvec3 b, ImU32 color) {
         for (int s = 0; s < segments; ++s)
         {
-            auto const p0 = camera_.project(glm::mix(a, b, static_cast<double>(s) / segments));
-            auto const p1 = camera_.project(glm::mix(a, b, static_cast<double>(s + 1) / segments));
+            auto const p0 = m_camera.project(glm::mix(a, b, static_cast<double>(s) / segments));
+            auto const p1 = m_camera.project(glm::mix(a, b, static_cast<double>(s + 1) / segments));
             if (p0.visible && p1.visible)
-                draw.AddLine(toImVec(p0.screen), toImVec(p1.screen), color);
+                draw.AddLine(to_im_vec(p0.screen), to_im_vec(p1.screen), color);
         }
     };
 
-    for (int i = -halfLines; i <= halfLines; ++i)
+    for (int i = -half_lines; i <= half_lines; ++i)
     {
         ImU32 const color = i == 0 ? IM_COL32(90, 100, 130, 110) : IM_COL32(60, 70, 95, 60);
         double const offset = i * spacing;
-        drawLine({ center.x + offset, center.y - halfSize, 0.0 }, { center.x + offset, center.y + halfSize, 0.0 },
+        draw_line({ center.x + offset, center.y - half_size, 0.0 }, { center.x + offset, center.y + half_size, 0.0 },
             color);
-        drawLine({ center.x - halfSize, center.y + offset, 0.0 }, { center.x + halfSize, center.y + offset, 0.0 },
+        draw_line({ center.x - half_size, center.y + offset, 0.0 }, { center.x + half_size, center.y + offset, 0.0 },
             color);
     }
 }
 
-void Viewport::drawAxesGizmo(ImDrawList& draw) const
+void Viewport::draw_axes_gizmo(ImDrawList& draw) const
 {
-    ImVec2 const center { canvasMin_.x + 45.0f, canvasMax_.y - 45.0f };
+    ImVec2 const center { m_canvas_min.x + 45.0f, m_canvas_max.y - 45.0f };
     constexpr float length = 30.0f;
-    auto const right = camera_.right();
-    auto const up = camera_.up();
+    auto const right = m_camera.right();
+    auto const up = m_camera.up();
     struct Axis
     {
         glm::dvec3 direction;
@@ -550,63 +550,63 @@ void Viewport::drawAxesGizmo(ImDrawList& draw) const
     }
 }
 
-void Viewport::drawTrails(ImDrawList& draw, Simulation const& simulation) const
+void Viewport::draw_trails(ImDrawList& draw, Simulation const& simulation) const
 {
     auto const particles = simulation.particles();
-    if (trails_.size() != particles.size())
+    if (m_trails.size() != particles.size())
         return;
 
     std::vector<ImVec2> points;
-    auto const origin = frameOrigin(simulation);
-    constexpr int fadeSteps = 4; // older parts of the trail are drawn more transparent
-    for (std::size_t i = 0; i < trails_.size(); ++i)
+    auto const origin = frame_origin(simulation);
+    constexpr int fade_steps = 4; // older parts of the trail are drawn more transparent
+    for (std::size_t i = 0; i < m_trails.size(); ++i)
     {
-        auto const& trail = trails_[i].points;
+        auto const& trail = m_trails[i].points;
         if (trail.empty())
             continue;
-        auto const color = simulation.colorOf(i);
-        std::size_t const chunk = (trail.size() + fadeSteps - 1) / fadeSteps;
-        for (int step = 0; step < fadeSteps; ++step)
+        auto const color = simulation.color_of(i);
+        std::size_t const chunk = (trail.size() + fade_steps - 1) / fade_steps;
+        for (int step = 0; step < fade_steps; ++step)
         {
             std::size_t const begin = step * chunk;
             if (begin >= trail.size())
                 break;
             std::size_t const end = std::min(trail.size(), begin + chunk + 1); // overlap one point
-            float const alpha = 0.15f + 0.55f * static_cast<float>(step + 1) / fadeSteps;
+            float const alpha = 0.15f + 0.55f * static_cast<float>(step + 1) / fade_steps;
             points.clear();
             auto flush = [&] {
                 if (points.size() >= 2)
-                    draw.AddPolyline(points.data(), static_cast<int>(points.size()), toImColor(color, alpha),
+                    draw.AddPolyline(points.data(), static_cast<int>(points.size()), to_im_color(color, alpha),
                         ImDrawFlags_None, 1.2f);
                 points.clear();
             };
             for (std::size_t k = begin; k < end; ++k)
             {
-                auto const projected = camera_.project(trail[k]);
+                auto const projected = m_camera.project(trail[k]);
                 if (projected.visible)
-                    points.push_back(toImVec(projected.screen));
+                    points.push_back(to_im_vec(projected.screen));
                 else
                     flush();
             }
             if (end == trail.size())
             {
                 // Join the trail to the current position of the body.
-                auto const current = camera_.project(positionOf(particles[i]) - origin);
+                auto const current = m_camera.project(position_of(particles[i]) - origin);
                 if (current.visible)
-                    points.push_back(toImVec(current.screen));
+                    points.push_back(to_im_vec(current.screen));
             }
             flush();
         }
     }
 }
 
-void Viewport::drawOrbits(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin) const
+void Viewport::draw_orbits(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin) const
 {
     auto const particles = simulation.particles();
     if (particles.size() < 2)
         return;
-    double const G = simulation.raw().G;
-    bool const all = particles.size() <= maxParticlesForAllOrbits;
+    double const g = simulation.raw().G;
+    bool const all = particles.size() <= max_particles_for_all_orbits;
     constexpr int samples = 160;
     std::vector<ImVec2> points;
 
@@ -614,13 +614,13 @@ void Viewport::drawOrbits(ImDrawList& draw, Simulation const& simulation, glm::d
     for (std::size_t i = 1; i < particles.size(); ++i)
     {
         auto const& p = particles[i];
-        reb_particle const primary = settings.orbitPrimary == OrbitPrimary::Jacobi ? com : particles[0];
+        reb_particle const primary = settings.orbit_primary == OrbitPrimary::Jacobi ? com : particles[0];
         com = reb_particle_com_of_pair(com, p);
 
         if (!all && p.m == 0.0 && selected != i)
             continue;
         int err = 0;
-        auto const orbit = reb_orbit_from_particle_err(G, p, primary, &err);
+        auto const orbit = reb_orbit_from_particle_err(g, p, primary, &err);
         if (err != 0 || !(orbit.e < 1.0) || !(orbit.a > 0.0))
             continue;
 
@@ -628,53 +628,53 @@ void Viewport::drawOrbits(ImDrawList& draw, Simulation const& simulation, glm::d
         for (int k = 0; k < samples; ++k)
         {
             double const f = 2.0 * std::numbers::pi * k / samples;
-            auto const q = reb_particle_from_orbit(G, primary, p.m, orbit.a, orbit.e, orbit.inc, orbit.Omega,
+            auto const q = reb_particle_from_orbit(g, primary, p.m, orbit.a, orbit.e, orbit.inc, orbit.Omega,
                 orbit.omega, f);
-            auto const projected = camera_.project(positionOf(q) - origin);
+            auto const projected = m_camera.project(position_of(q) - origin);
             if (!projected.visible)
             {
                 points.clear();
                 break;
             }
-            points.push_back(toImVec(projected.screen));
+            points.push_back(to_im_vec(projected.screen));
         }
         if (points.size() == samples)
         {
             float const alpha = selected == i ? 0.8f : 0.35f;
-            draw.AddPolyline(points.data(), samples, toImColor(simulation.colorOf(i), alpha), ImDrawFlags_Closed,
+            draw.AddPolyline(points.data(), samples, to_im_color(simulation.color_of(i), alpha), ImDrawFlags_Closed,
                 1.0f);
         }
     }
 }
 
-void Viewport::drawParticles(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin)
+void Viewport::draw_particles(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin)
 {
     auto const particles = simulation.particles();
-    screenParticles_.clear();
+    m_screen_particles.clear();
     for (auto const [i, p] : std::views::enumerate(particles))
     {
-        auto const projected = camera_.project(positionOf(p) - origin);
+        auto const projected = m_camera.project(position_of(p) - origin);
         if (!projected.visible)
             continue;
-        auto const physical = static_cast<float>(p.r * projected.pixelsPerUnit) * settings.radiusScale;
+        auto const physical = static_cast<float>(p.r * projected.pixels_per_unit) * settings.radius_scale;
         // Test particles are drawn smaller than massive bodies.
-        float const minimum = p.m > 0.0 ? settings.pointSize : std::max(1.0f, settings.pointSize * 0.5f);
+        float const minimum = p.m > 0.0 ? settings.point_size : std::max(1.0f, settings.point_size * 0.5f);
         float const radius = std::clamp(physical, minimum, 4000.0f);
-        screenParticles_.push_back({ static_cast<std::size_t>(i), toImVec(projected.screen), radius, projected.depth });
+        m_screen_particles.push_back({ static_cast<std::size_t>(i), to_im_vec(projected.screen), radius, projected.depth });
     }
     // Painter's algorithm: far particles first.
-    std::ranges::sort(screenParticles_, std::ranges::greater {}, &ScreenParticle::depth);
+    std::ranges::sort(m_screen_particles, std::ranges::greater {}, &ScreenParticle::depth);
 
-    bool const labelAll = particles.size() <= maxParticlesForAllLabels;
-    for (auto const& sp : screenParticles_)
+    bool const label_all = particles.size() <= max_particles_for_all_labels;
+    for (auto const& sp : m_screen_particles)
     {
-        auto const color = simulation.colorOf(sp.index);
-        draw.AddCircleFilled(sp.position, sp.radius, toImColor(color));
+        auto const color = simulation.color_of(sp.index);
+        draw.AddCircleFilled(sp.position, sp.radius, to_im_color(color));
         if (selected == sp.index)
             draw.AddCircle(sp.position, sp.radius + 4.0f, IM_COL32(255, 255, 255, 220), 0, 1.5f);
-        if (settings.showLabels && (labelAll || selected == sp.index || particles[sp.index].m > 0.0))
+        if (settings.show_labels && (label_all || selected == sp.index || particles[sp.index].m > 0.0))
         {
-            auto const name = simulation.nameOf(sp.index);
+            auto const name = simulation.name_of(sp.index);
             if (!name.empty())
                 draw.AddText(sp.position + ImVec2(sp.radius + 3.0f, -sp.radius - 10.0f), IM_COL32(220, 220, 230, 200),
                     name.data(), name.data() + name.size());
@@ -682,47 +682,47 @@ void Viewport::drawParticles(ImDrawList& draw, Simulation const& simulation, glm
     }
 }
 
-void Viewport::drawOverlay(ImDrawList& draw, Simulation const* simulation) const
+void Viewport::draw_overlay(ImDrawList& draw, Simulation const* simulation) const
 {
     ImVec2 const padding { 10.0f, 8.0f };
-    ImU32 const textColor = IM_COL32(220, 225, 235, 230);
+    ImU32 const text_color = IM_COL32(220, 225, 235, 230);
     if (!simulation)
     {
-        draw.AddText(canvasMin_ + padding, textColor, "No simulation. Pick a preset or add bodies in the Setup panel.");
+        draw.AddText(m_canvas_min + padding, text_color, "No simulation. Pick a preset or add bodies in the Setup panel.");
         return;
     }
 
-    std::string frameText;
-    switch (frameCenter)
+    std::string frame_text;
+    switch (frame_center)
     {
     case FrameCenter::Origin:
-        frameText = "frame: origin";
+        frame_text = "frame: origin";
         break;
     case FrameCenter::CenterOfMass:
-        frameText = "frame: center of mass";
+        frame_text = "frame: center of mass";
         break;
     case FrameCenter::Particle:
-        frameText = std::format("frame: following {}", simulation->nameOf(followedParticle));
+        frame_text = std::format("frame: following {}", simulation->name_of(followed_particle));
         break;
     }
     auto const text
-        = std::format("t = {:.6g} {}    N = {}    {}", simulation->time(), timeUnit, simulation->size(), frameText);
-    draw.AddText(canvasMin_ + padding, textColor, text.c_str());
+        = std::format("t = {:.6g} {}    N = {}    {}", simulation->time(), time_unit, simulation->size(), frame_text);
+    draw.AddText(m_canvas_min + padding, text_color, text.c_str());
 
     // Scale bar at the target depth.
-    auto const atTarget = camera_.project(camera_.target);
-    if (atTarget.visible && atTarget.pixelsPerUnit > 0.0)
+    auto const at_target = m_camera.project(m_camera.target);
+    if (at_target.visible && at_target.pixels_per_unit > 0.0)
     {
-        double const length = niceLength(120.0 / atTarget.pixelsPerUnit);
-        auto const pixels = static_cast<float>(length * atTarget.pixelsPerUnit);
-        ImVec2 const end { canvasMax_.x - 20.0f, canvasMax_.y - 20.0f };
+        double const length = nice_length(120.0 / at_target.pixels_per_unit);
+        auto const pixels = static_cast<float>(length * at_target.pixels_per_unit);
+        ImVec2 const end { m_canvas_max.x - 20.0f, m_canvas_max.y - 20.0f };
         ImVec2 const start = end - ImVec2(pixels, 0.0f);
-        draw.AddLine(start, end, textColor, 1.5f);
-        draw.AddLine(start - ImVec2(0, 4), start + ImVec2(0, 4), textColor, 1.5f);
-        draw.AddLine(end - ImVec2(0, 4), end + ImVec2(0, 4), textColor, 1.5f);
-        auto const label = std::format("{:g} {}", length, lengthUnit);
+        draw.AddLine(start, end, text_color, 1.5f);
+        draw.AddLine(start - ImVec2(0, 4), start + ImVec2(0, 4), text_color, 1.5f);
+        draw.AddLine(end - ImVec2(0, 4), end + ImVec2(0, 4), text_color, 1.5f);
+        auto const label = std::format("{:g} {}", length, length_unit);
         ImVec2 const size = ImGui::CalcTextSize(label.c_str());
-        draw.AddText(ImVec2((start.x + end.x - size.x) * 0.5f, end.y - size.y - 6.0f), textColor, label.c_str());
+        draw.AddText(ImVec2((start.x + end.x - size.x) * 0.5f, end.y - size.y - 6.0f), text_color, label.c_str());
     }
 }
 

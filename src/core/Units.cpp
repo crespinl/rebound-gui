@@ -23,10 +23,10 @@
 namespace rgui
 {
 
-UnitInfo const& unitInfo(UnitSystem system)
+UnitInfo const& unit_info(UnitSystem system)
 {
-    auto const it = std::ranges::find(unitSystems, system, &UnitInfo::system);
-    return it != unitSystems.end() ? *it : unitSystems.front();
+    auto const it = std::ranges::find(unit_systems, system, &UnitInfo::system);
+    return it != unit_systems.end() ? *it : unit_systems.front();
 }
 
 } // namespace rgui

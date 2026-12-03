@@ -61,8 +61,8 @@ struct AdvanceOptions
     // Return control to `afterBatch` after at most `maxBatchSpan` of simulated
     // time (but never less than one step), e.g. to sample trails. `afterBatch`
     // returns the maximum span of the next batch.
-    double maxBatchSpan = std::numeric_limits<double>::infinity();
-    std::function<double(Simulation const&)> afterBatch;
+    double max_batch_span = std::numeric_limits<double>::infinity();
+    std::function<double(Simulation const&)> after_batch;
 };
 
 // Owns a reb_simulation and adds what the GUI needs around it: building from a
@@ -76,7 +76,7 @@ public:
 
     struct Loaded;
     // Load the last snapshot of a REBOUND binary file / Simulationarchive.
-    static std::expected<Loaded, std::string> loadFromFile(std::filesystem::path const& path);
+    static std::expected<Loaded, std::string> load_from_file(std::filesystem::path const& path);
 
     // Exact state in REBOUND's binary format: time, particles, integrator
     // internals... Integrating a deserialized copy gives bit-identical results.
@@ -91,77 +91,77 @@ public:
     Simulation& operator=(Simulation&&) noexcept = default;
     ~Simulation() = default;
 
-    reb_simulation& raw() { return *sim_; }
-    reb_simulation const& raw() const { return *sim_; }
+    reb_simulation& raw() { return *m_sim; }
+    reb_simulation const& raw() const { return *m_sim; }
 
-    double time() const { return sim_->t; }
-    std::uint64_t stepsDone() const { return sim_->steps_done; }
-    std::span<reb_particle const> particles() const { return { sim_->particles, sim_->N }; }
-    std::size_t size() const { return sim_->N; }
+    double time() const { return m_sim->t; }
+    std::uint64_t steps_done() const { return m_sim->steps_done; }
+    std::span<reb_particle const> particles() const { return { m_sim->particles, m_sim->N }; }
+    std::size_t size() const { return m_sim->N; }
 
     struct AdvanceResult
     {
-        bool reachedTarget = false;
+        bool reached_target = false;
         std::uint64_t steps = 0;
     };
 
     // Integrate towards `targetTime` but return early once `wallBudget` is
     // used up so the GUI stays responsive. Particles are synchronized after
     // each batch of steps.
-    AdvanceResult advanceTo(double targetTime, std::chrono::duration<double> wallBudget,
+    AdvanceResult advance_to(double target_time, std::chrono::duration<double> wall_budget,
         AdvanceOptions const& options = {});
     void step(std::size_t count = 1);
 
-    IntegratorType currentIntegrator() const;
+    IntegratorType current_integrator() const;
     // Measured average wall time of one step (0 until steps were taken).
-    double secondsPerStep() const { return secondsPerStep_; }
+    double seconds_per_step() const { return m_seconds_per_step; }
 
     // A status > 0 means the integration stopped (collision halt, error, ...).
-    REB_STATUS status() const { return sim_->status; }
-    bool hasStopped() const { return sim_->status > 0; }
-    static std::string_view describeStatus(REB_STATUS status);
+    REB_STATUS status() const { return m_sim->status; }
+    bool has_stopped() const { return m_sim->status > 0; }
+    static std::string_view describe_status(REB_STATUS status);
 
     double energy() const;
-    double initialEnergy() const { return initialEnergy_; }
-    double relativeEnergyError() const;
-    reb_vec3d angularMomentum() const;
-    double relativeAngularMomentumError() const;
+    double initial_energy() const { return m_initial_energy; }
+    double relative_energy_error() const;
+    reb_vec3d angular_momentum() const;
+    double relative_angular_momentum_error() const;
     // Use the current energy and angular momentum as reference values (e.g.
     // after particles were removed by hand).
-    void resetConservationReference();
+    void reset_conservation_reference();
     struct ConservationReference
     {
         double energy = 0.0;
-        reb_vec3d angularMomentum {};
+        reb_vec3d angular_momentum {};
     };
-    ConservationReference conservationReference() const { return { initialEnergy_, initialAngularMomentum_ }; }
-    void setConservationReference(ConservationReference const& reference)
+    ConservationReference conservation_reference() const { return { m_initial_energy, m_initial_angular_momentum }; }
+    void set_conservation_reference(ConservationReference const& reference)
     {
-        initialEnergy_ = reference.energy;
-        initialAngularMomentum_ = reference.angularMomentum;
+        m_initial_energy = reference.energy;
+        m_initial_angular_momentum = reference.angular_momentum;
     }
 
-    std::string_view nameOf(std::size_t index) const;
-    Color colorOf(std::size_t index) const;
-    void setColor(std::size_t index, Color color);
+    std::string_view name_of(std::size_t index) const;
+    Color color_of(std::size_t index) const;
+    void set_color(std::size_t index, Color color);
     // Colors of all named particles, including those removed by merges.
-    std::unordered_map<std::string, Color> const& colorsByName() const { return colorsByName_; }
-    void setColorByName(std::string const& name, Color color) { colorsByName_[name] = color; }
+    std::unordered_map<std::string, Color> const& colors_by_name() const { return m_colors_by_name; }
+    void set_color_by_name(std::string const& name, Color color) { m_colors_by_name[name] = color; }
 
     // Messages REBOUND produced since the last call.
-    std::vector<LogMessage> drainMessages();
+    std::vector<LogMessage> drain_messages();
 
     // Write the current state to a REBOUND binary file. REBOUND appends a
     // snapshot when the file exists, unless `overwrite` is set.
-    std::expected<void, std::string> saveSnapshot(std::filesystem::path const& path, bool overwrite);
+    std::expected<void, std::string> save_snapshot(std::filesystem::path const& path, bool overwrite);
     // Let REBOUND write a snapshot every `interval` time units (Simulationarchive).
-    std::expected<void, std::string> startArchive(std::filesystem::path const& path, double interval, bool overwrite);
-    void stopArchive();
-    bool isArchiving() const { return sim_->simulationarchive_filename != nullptr; }
+    std::expected<void, std::string> start_archive(std::filesystem::path const& path, double interval, bool overwrite);
+    void stop_archive();
+    bool is_archiving() const { return m_sim->simulationarchive_filename != nullptr; }
 
     // Current state as a new set of (Cartesian) initial conditions, keeping
     // the physics and integrator options of `base`.
-    SimulationSetup captureSetup(SimulationSetup const& base) const;
+    SimulationSetup capture_setup(SimulationSetup const& base) const;
 
 private:
     struct Deleter
@@ -171,12 +171,12 @@ private:
 
     explicit Simulation(reb_simulation* sim);
 
-    std::unique_ptr<reb_simulation, Deleter> sim_;
+    std::unique_ptr<reb_simulation, Deleter> m_sim;
     // Colors are keyed by particle name so they survive merges/removals.
-    std::unordered_map<std::string, Color> colorsByName_;
-    double initialEnergy_ = 0.0;
-    reb_vec3d initialAngularMomentum_ {};
-    double secondsPerStep_ = 0.0; // running estimate used to size step batches
+    std::unordered_map<std::string, Color> m_colors_by_name;
+    double m_initial_energy = 0.0;
+    reb_vec3d m_initial_angular_momentum {};
+    double m_seconds_per_step = 0.0; // running estimate used to size step batches
 };
 
 struct Simulation::Loaded
@@ -188,6 +188,6 @@ struct Simulation::Loaded
 
 // Particle created by REBOUND for the given body, given the bodies already in
 // the simulation. Exposed for tests and code export checks.
-std::expected<reb_particle, std::string> makeParticle(reb_simulation& sim, BodySpec const& body);
+std::expected<reb_particle, std::string> make_particle(reb_simulation& sim, BodySpec const& body);
 
 } // namespace rgui

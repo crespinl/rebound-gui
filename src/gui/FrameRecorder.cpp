@@ -32,7 +32,7 @@
 namespace rgui
 {
 
-std::optional<std::string> writePng(std::filesystem::path const& path, PixelRect rect, int framebufferHeight)
+std::optional<std::string> write_png(std::filesystem::path const& path, PixelRect rect, int framebuffer_height)
 {
     // Even dimensions keep video encoders (yuv420p) happy.
     rect.width &= ~1;
@@ -44,7 +44,7 @@ std::optional<std::string> writePng(std::filesystem::path const& path, PixelRect
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);
     // OpenGL's origin is the bottom-left corner.
-    glReadPixels(rect.x, framebufferHeight - rect.y - rect.height, rect.width, rect.height, GL_RGBA,
+    glReadPixels(rect.x, framebuffer_height - rect.y - rect.height, rect.width, rect.height, GL_RGBA,
         GL_UNSIGNED_BYTE, pixels.data());
 
     // Flip rows and force opaque alpha.
@@ -64,52 +64,52 @@ std::optional<std::string> writePng(std::filesystem::path const& path, PixelRect
     return std::nullopt;
 }
 
-std::expected<void, std::string> FrameRecorder::start(std::filesystem::path const& directory, double simTimePerFrame)
+std::expected<void, std::string> FrameRecorder::start(std::filesystem::path const& directory, double sim_time_per_frame)
 {
-    if (!(simTimePerFrame > 0.0))
+    if (!(sim_time_per_frame > 0.0))
         return std::unexpected("The simulated time per frame must be positive.");
     std::error_code ec;
     std::filesystem::create_directories(directory, ec);
     if (ec)
         return std::unexpected(std::format("Cannot create {}: {}", directory.string(), ec.message()));
-    directory_ = directory;
-    simTimePerFrame_ = simTimePerFrame;
-    frames_ = 0;
-    frameReady_ = false;
-    recording_ = true;
+    m_directory = directory;
+    m_sim_time_per_frame = sim_time_per_frame;
+    m_frames = 0;
+    m_frame_ready = false;
+    m_recording = true;
     return {};
 }
 
 void FrameRecorder::stop()
 {
-    recording_ = false;
-    frameReady_ = false;
+    m_recording = false;
+    m_frame_ready = false;
 }
 
-std::string FrameRecorder::ffmpegCommand(int fps) const
+std::string FrameRecorder::ffmpeg_command(int fps) const
 {
     return std::format("ffmpeg -framerate {} -i \"{}\" -c:v libx264 -pix_fmt yuv420p -crf 18 simulation.mp4", fps,
-        (directory_ / "frame_%06d.png").string());
+        (m_directory / "frame_%06d.png").string());
 }
 
-std::optional<std::string> FrameRecorder::capture(PixelRect const& rect, int framebufferHeight)
+std::optional<std::string> FrameRecorder::capture(PixelRect const& rect, int framebuffer_height)
 {
     std::optional<std::string> error;
-    if (screenshot_)
+    if (m_screenshot)
     {
-        error = writePng(*screenshot_, rect, framebufferHeight);
-        screenshot_.reset();
+        error = write_png(*m_screenshot, rect, framebuffer_height);
+        m_screenshot.reset();
     }
-    if (recording_ && frameReady_)
+    if (m_recording && m_frame_ready)
     {
-        frameReady_ = false;
-        auto const path = directory_ / std::format("frame_{:06d}.png", frames_);
-        if (auto frameError = writePng(path, rect, framebufferHeight))
+        m_frame_ready = false;
+        auto const path = m_directory / std::format("frame_{:06d}.png", m_frames);
+        if (auto frame_error = write_png(path, rect, framebuffer_height))
         {
             stop();
-            return frameError;
+            return frame_error;
         }
-        ++frames_;
+        ++m_frames;
     }
     return error;
 }

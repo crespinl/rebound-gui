@@ -33,15 +33,15 @@ namespace rgui
 namespace
 {
 
-bool supportsCompensatedGravity(IntegratorType type)
+bool supports_compensated_gravity(IntegratorType type)
 {
     return type == IntegratorType::IAS15 || type == IntegratorType::Leapfrog || type == IntegratorType::BS;
 }
 
-void applyIntegrator(reb_simulation& r, IntegratorSettings const& s)
+void apply_integrator(reb_simulation& r, IntegratorSettings const& s)
 {
-    auto const& desc = integratorDescription(s.type);
-    void* state = reb_simulation_set_integrator(&r, std::string(desc.reboundName).c_str());
+    auto const& desc = integrator_description(s.type);
+    void* state = reb_simulation_set_integrator(&r, std::string(desc.rebound_name).c_str());
     r.dt = s.dt;
     if (!state)
         return;
@@ -51,30 +51,30 @@ void applyIntegrator(reb_simulation& r, IntegratorSettings const& s)
     case IntegratorType::IAS15:
     {
         auto* ias15 = static_cast<reb_integrator_ias15_state*>(state);
-        ias15->epsilon = s.ias15Epsilon;
-        ias15->min_dt = s.ias15MinDt;
-        ias15->adaptive_mode = static_cast<decltype(ias15->adaptive_mode)>(s.ias15AdaptiveMode);
+        ias15->epsilon = s.ias15_epsilon;
+        ias15->min_dt = s.ias15_min_dt;
+        ias15->adaptive_mode = static_cast<decltype(ias15->adaptive_mode)>(s.ias15_adaptive_mode);
         break;
     }
     case IntegratorType::WHFast:
     {
         auto* whfast = static_cast<reb_integrator_whfast_state*>(state);
-        whfast->corrector = s.whfastCorrector;
-        whfast->coordinates = static_cast<decltype(whfast->coordinates)>(s.whfastCoordinates);
-        whfast->safe_mode = s.whfastSafeMode ? 1 : 0;
+        whfast->corrector = s.whfast_corrector;
+        whfast->coordinates = static_cast<decltype(whfast->coordinates)>(s.whfast_coordinates);
+        whfast->safe_mode = s.whfast_safe_mode ? 1 : 0;
         break;
     }
     case IntegratorType::Mercurius:
-        static_cast<reb_integrator_mercurius_state*>(state)->r_crit_hill = s.hybridRCritHill;
+        static_cast<reb_integrator_mercurius_state*>(state)->r_crit_hill = s.hybrid_r_crit_hill;
         break;
     case IntegratorType::TRACE:
-        static_cast<reb_integrator_trace_state*>(state)->r_crit_hill = s.hybridRCritHill;
+        static_cast<reb_integrator_trace_state*>(state)->r_crit_hill = s.hybrid_r_crit_hill;
         break;
     case IntegratorType::BS:
     {
         auto* bs = static_cast<reb_integrator_bs_state*>(state);
-        bs->eps_rel = s.bsEpsRel;
-        bs->eps_abs = s.bsEpsAbs;
+        bs->eps_rel = s.bs_eps_rel;
+        bs->eps_abs = s.bs_eps_abs;
         break;
     }
     case IntegratorType::Leapfrog:
@@ -82,11 +82,11 @@ void applyIntegrator(reb_simulation& r, IntegratorSettings const& s)
     }
 }
 
-void applyPhysics(reb_simulation& r, SimulationSetup const& setup)
+void apply_physics(reb_simulation& r, SimulationSetup const& setup)
 {
-    r.G = setup.G;
+    r.G = setup.g;
     r.softening = setup.softening;
-    if (setup.gravity == GravityMode::Compensated && supportsCompensatedGravity(setup.integrator.type))
+    if (setup.gravity == GravityMode::Compensated && supports_compensated_gravity(setup.integrator.type))
         r.gravity = reb_simulation::REB_GRAVITY_COMPENSATED;
 
     switch (setup.collision)
@@ -103,7 +103,7 @@ void applyPhysics(reb_simulation& r, SimulationSetup const& setup)
     }
     if (setup.collision != CollisionDetection::None)
     {
-        switch (setup.collisionResolution)
+        switch (setup.collision_resolution)
         {
         case CollisionResolution::Merge:
             r.collision_resolve = reb_collision_resolve_merge;
@@ -120,11 +120,11 @@ void applyPhysics(reb_simulation& r, SimulationSetup const& setup)
 }
 
 // Function pointers are not saved in REBOUND binary files.
-void restoreFunctionPointers(reb_simulation& r, SimulationSetup const& setup)
+void restore_function_pointers(reb_simulation& r, SimulationSetup const& setup)
 {
     if (r.collision == reb_simulation::REB_COLLISION_NONE)
         return;
-    switch (setup.collisionResolution)
+    switch (setup.collision_resolution)
     {
     case CollisionResolution::Merge:
         r.collision_resolve = reb_collision_resolve_merge;
@@ -145,7 +145,7 @@ struct BinaryWarning
     bool fatal;
     std::string_view text;
 };
-constexpr std::array binaryWarnings {
+constexpr std::array binary_warnings {
     BinaryWarning { 1, true, "cannot read the binary data" },
     BinaryWarning { 2, false, "the state was saved with a different version of REBOUND; the format might have changed" },
     BinaryWarning { 8, false, "the number of particles does not match the expected number (corrupted data?)" },
@@ -159,13 +159,13 @@ constexpr std::array binaryWarnings {
     // 4 (function pointers must be reset) is expected and handled.
 };
 
-std::optional<IntegratorSettings> readIntegrator(reb_simulation const& r)
+std::optional<IntegratorSettings> read_integrator(reb_simulation const& r)
 {
     if (!r.integrator.name)
         return std::nullopt;
     std::string_view const name = r.integrator.name;
-    auto const it = std::ranges::find(integratorDescriptions, name, &IntegratorDescription::reboundName);
-    if (it == integratorDescriptions.end())
+    auto const it = std::ranges::find(integrator_descriptions, name, &IntegratorDescription::rebound_name);
+    if (it == integrator_descriptions.end())
         return std::nullopt;
 
     IntegratorSettings s;
@@ -179,30 +179,30 @@ std::optional<IntegratorSettings> readIntegrator(reb_simulation const& r)
     case IntegratorType::IAS15:
     {
         auto const* ias15 = static_cast<reb_integrator_ias15_state const*>(state);
-        s.ias15Epsilon = ias15->epsilon;
-        s.ias15MinDt = ias15->min_dt;
-        s.ias15AdaptiveMode = static_cast<Ias15AdaptiveMode>(ias15->adaptive_mode);
+        s.ias15_epsilon = ias15->epsilon;
+        s.ias15_min_dt = ias15->min_dt;
+        s.ias15_adaptive_mode = static_cast<Ias15AdaptiveMode>(ias15->adaptive_mode);
         break;
     }
     case IntegratorType::WHFast:
     {
         auto const* whfast = static_cast<reb_integrator_whfast_state const*>(state);
-        s.whfastCorrector = whfast->corrector;
-        s.whfastCoordinates = static_cast<WHFastCoordinates>(whfast->coordinates);
-        s.whfastSafeMode = whfast->safe_mode != 0;
+        s.whfast_corrector = whfast->corrector;
+        s.whfast_coordinates = static_cast<WHFastCoordinates>(whfast->coordinates);
+        s.whfast_safe_mode = whfast->safe_mode != 0;
         break;
     }
     case IntegratorType::Mercurius:
-        s.hybridRCritHill = static_cast<reb_integrator_mercurius_state const*>(state)->r_crit_hill;
+        s.hybrid_r_crit_hill = static_cast<reb_integrator_mercurius_state const*>(state)->r_crit_hill;
         break;
     case IntegratorType::TRACE:
-        s.hybridRCritHill = static_cast<reb_integrator_trace_state const*>(state)->r_crit_hill;
+        s.hybrid_r_crit_hill = static_cast<reb_integrator_trace_state const*>(state)->r_crit_hill;
         break;
     case IntegratorType::BS:
     {
         auto const* bs = static_cast<reb_integrator_bs_state const*>(state);
-        s.bsEpsRel = bs->eps_rel;
-        s.bsEpsAbs = bs->eps_abs;
+        s.bs_eps_rel = bs->eps_rel;
+        s.bs_eps_abs = bs->eps_abs;
         break;
     }
     case IntegratorType::Leapfrog:
@@ -211,7 +211,7 @@ std::optional<IntegratorSettings> readIntegrator(reb_simulation const& r)
     return s;
 }
 
-std::string pathString(std::filesystem::path const& path)
+std::string path_string(std::filesystem::path const& path)
 {
     auto const u8 = path.u8string();
     return { u8.begin(), u8.end() };
@@ -219,7 +219,7 @@ std::string pathString(std::filesystem::path const& path)
 
 } // namespace
 
-std::expected<reb_particle, std::string> makeParticle(reb_simulation& sim, BodySpec const& body)
+std::expected<reb_particle, std::string> make_particle(reb_simulation& sim, BodySpec const& body)
 {
     if (body.mode == BodyInitMode::Cartesian)
     {
@@ -239,7 +239,7 @@ std::expected<reb_particle, std::string> makeParticle(reb_simulation& sim, BodyS
         return std::unexpected("an orbit needs a primary, but no body was added before");
 
     reb_particle primary {};
-    if (body.primary == primaryJacobi)
+    if (body.primary == primary_jacobi)
         primary = reb_simulation_com(&sim);
     else if (body.primary >= 0 && static_cast<std::size_t>(body.primary) < sim.N)
         primary = sim.particles[body.primary];
@@ -247,7 +247,7 @@ std::expected<reb_particle, std::string> makeParticle(reb_simulation& sim, BodyS
         return std::unexpected("invalid primary index");
 
     double f = body.anomaly;
-    if (body.anomalyType == AnomalyType::Mean)
+    if (body.anomaly_type == AnomalyType::Mean)
     {
         if (body.e >= 1.0)
             return std::unexpected("the mean anomaly is only supported for bound orbits (e < 1)");
@@ -255,7 +255,7 @@ std::expected<reb_particle, std::string> makeParticle(reb_simulation& sim, BodyS
     }
 
     int err = 0;
-    reb_particle p = reb_particle_from_orbit_err(sim.G, primary, body.mass, body.a, body.e, body.inc, body.Omega,
+    reb_particle p = reb_particle_from_orbit_err(sim.G, primary, body.mass, body.a, body.e, body.inc, body.big_omega,
         body.omega, f, &err);
     switch (err)
     {
@@ -281,9 +281,9 @@ std::expected<reb_particle, std::string> makeParticle(reb_simulation& sim, BodyS
 }
 
 Simulation::Simulation(reb_simulation* sim)
-    : sim_(sim)
+    : m_sim(sim)
 {
-    sim_->save_messages = 1; // collect messages instead of printing them
+    m_sim->save_messages = 1; // collect messages instead of printing them
 }
 
 std::expected<Simulation, std::string> Simulation::create(SimulationSetup const& setup)
@@ -294,12 +294,12 @@ std::expected<Simulation, std::string> Simulation::create(SimulationSetup const&
     Simulation simulation(reb_simulation_create());
     auto& r = simulation.raw();
 
-    applyIntegrator(r, setup.integrator);
-    applyPhysics(r, setup);
+    apply_integrator(r, setup.integrator);
+    apply_physics(r, setup);
 
     for (auto const [index, body] : std::views::enumerate(setup.bodies))
     {
-        auto particle = makeParticle(r, body);
+        auto particle = make_particle(r, body);
         if (!particle)
         {
             auto const name = body.name.empty() ? std::format("#{}", index) : body.name;
@@ -308,25 +308,25 @@ std::expected<Simulation, std::string> Simulation::create(SimulationSetup const&
         reb_simulation_add(&r, *particle);
         auto const name = body.name.empty() ? std::format("body{}", index) : body.name;
         reb_particle_set_name(&r.particles[r.N - 1], name.c_str());
-        simulation.colorsByName_[name] = body.color;
+        simulation.m_colors_by_name[name] = body.color;
     }
 
-    if (auto const active = setup.activeParticleCount())
+    if (auto const active = setup.active_particle_count())
         r.N_active = *active;
-    if (setup.moveToCom && r.N > 0)
+    if (setup.move_to_com && r.N > 0)
         reb_simulation_move_to_com(&r);
 
-    simulation.resetConservationReference();
+    simulation.reset_conservation_reference();
     return simulation;
 }
 
-std::expected<Simulation::Loaded, std::string> Simulation::loadFromFile(std::filesystem::path const& path)
+std::expected<Simulation::Loaded, std::string> Simulation::load_from_file(std::filesystem::path const& path)
 {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec))
-        return std::unexpected(std::format("File not found: {}", pathString(path)));
+        return std::unexpected(std::format("File not found: {}", path_string(path)));
 
-    auto const filename = pathString(path);
+    auto const filename = path_string(path);
     reb_simulation* raw = reb_simulation_create_from_file(const_cast<char*>(filename.c_str()), -1);
     if (!raw)
         return std::unexpected(std::format("REBOUND could not read {}", filename));
@@ -336,19 +336,19 @@ std::expected<Simulation::Loaded, std::string> Simulation::loadFromFile(std::fil
 
     SimulationSetup base;
     base.title = path.stem().string();
-    base.G = raw->G;
+    base.g = raw->G;
     base.units = UnitSystem::Custom;
-    for (auto const& info : unitSystems)
+    for (auto const& info : unit_systems)
     {
-        if (info.system != UnitSystem::Custom && std::abs(info.G - raw->G) <= 1e-12 * info.G)
+        if (info.system != UnitSystem::Custom && std::abs(info.g - raw->G) <= 1e-12 * info.g)
         {
             base.units = info.system;
             break;
         }
     }
     base.softening = raw->softening;
-    base.moveToCom = false; // keep the frame stored in the file
-    if (auto integrator = readIntegrator(*raw))
+    base.move_to_com = false; // keep the frame stored in the file
+    if (auto integrator = read_integrator(*raw))
     {
         base.integrator = *integrator;
     }
@@ -356,7 +356,7 @@ std::expected<Simulation::Loaded, std::string> Simulation::loadFromFile(std::fil
     {
         notes.emplace_back(std::format("Integrator '{}' is not supported by the GUI; using IAS15.",
             raw->integrator.name ? raw->integrator.name : "?"));
-        applyIntegrator(*raw, base.integrator);
+        apply_integrator(*raw, base.integrator);
     }
     if (raw->gravity == reb_simulation::REB_GRAVITY_COMPENSATED)
         base.gravity = GravityMode::Compensated;
@@ -378,7 +378,7 @@ std::expected<Simulation::Loaded, std::string> Simulation::loadFromFile(std::fil
     {
         // Function pointers are not stored in REBOUND files.
         notes.emplace_back("Collision resolution is not stored in REBOUND files; using 'merge'.");
-        applyPhysics(*raw, base);
+        apply_physics(*raw, base);
     }
 
     for (std::size_t i = 0; i < raw->N; ++i)
@@ -387,12 +387,12 @@ std::expected<Simulation::Loaded, std::string> Simulation::loadFromFile(std::fil
         auto const name = p.name ? std::string(p.name) : std::format("body{}", i);
         if (!p.name)
             reb_particle_set_name(&raw->particles[i], name.c_str());
-        simulation.colorsByName_[name] = defaultColor(i);
+        simulation.m_colors_by_name[name] = default_color(i);
     }
 
-    auto setup = simulation.captureSetup(base);
-    simulation.resetConservationReference();
-    for (auto& message : simulation.drainMessages())
+    auto setup = simulation.capture_setup(base);
+    simulation.reset_conservation_reference();
+    for (auto& message : simulation.drain_messages())
         notes.push_back(std::move(message.text));
 
     return Loaded { std::move(simulation), std::move(setup), std::move(notes) };
@@ -403,7 +403,7 @@ std::string Simulation::serialize() const
     char* buffer = nullptr;
     std::size_t size = 0;
     // REBOUND does not modify the simulation, but its API is not const-correct.
-    reb_binarydata_simulation_to_stream(const_cast<reb_simulation*>(sim_.get()), &buffer, &size);
+    reb_binarydata_simulation_to_stream(const_cast<reb_simulation*>(m_sim.get()), &buffer, &size);
     std::string data(buffer, size);
     std::free(buffer);
     return data;
@@ -423,7 +423,7 @@ std::expected<Simulation, std::string> Simulation::deserialize(std::string_view 
     Simulation simulation(reb_simulation_create());
     if (archive && !(warnings & 1))
         reb_simulation_init_from_simulationarchive_with_messages(&simulation.raw(), archive.get(), -1, &warnings);
-    for (auto const& warning : binaryWarnings)
+    for (auto const& warning : binary_warnings)
     {
         if (!(warnings & warning.bit))
             continue;
@@ -434,44 +434,44 @@ std::expected<Simulation, std::string> Simulation::deserialize(std::string_view 
 
     auto& r = simulation.raw();
     r.save_messages = 1;
-    restoreFunctionPointers(r, setup);
+    restore_function_pointers(r, setup);
     for (std::size_t i = 0; i < r.N; ++i)
     {
         auto const name = r.particles[i].name ? std::string(r.particles[i].name) : std::format("body{}", i);
         if (!r.particles[i].name)
             reb_particle_set_name(&r.particles[i], name.c_str());
-        simulation.colorsByName_[name] = defaultColor(i);
+        simulation.m_colors_by_name[name] = default_color(i);
     }
     for (auto const& body : setup.bodies)
         if (!body.name.empty())
-            simulation.colorsByName_[body.name] = body.color;
-    simulation.resetConservationReference();
-    for (auto& message : simulation.drainMessages())
+            simulation.m_colors_by_name[body.name] = body.color;
+    simulation.reset_conservation_reference();
+    for (auto& message : simulation.drain_messages())
         notes.push_back(std::move(message.text));
     return simulation;
 }
 
-void Simulation::resetConservationReference()
+void Simulation::reset_conservation_reference()
 {
-    initialEnergy_ = energy();
-    initialAngularMomentum_ = angularMomentum();
+    m_initial_energy = energy();
+    m_initial_angular_momentum = angular_momentum();
 }
 
-Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::duration<double> wallBudget,
+Simulation::AdvanceResult Simulation::advance_to(double target_time, std::chrono::duration<double> wall_budget,
     AdvanceOptions const& options)
 {
     bool const exact = options.exact;
     using clock = std::chrono::steady_clock;
     AdvanceResult result;
-    if (hasStopped() || sim_->N == 0)
+    if (has_stopped() || m_sim->N == 0)
         return result;
 
     auto const start = clock::now();
-    auto const budget = wallBudget.count();
-    constexpr std::size_t maxBatch = 100'000;
-    double maxSpan = options.maxBatchSpan;
+    auto const budget = wall_budget.count();
+    constexpr std::size_t max_batch = 100'000;
+    double max_span = options.max_batch_span;
 
-    while (sim_->t < targetTime)
+    while (m_sim->t < target_time)
     {
         double const elapsed = std::chrono::duration<double>(clock::now() - start).count();
         if (elapsed >= budget)
@@ -479,57 +479,57 @@ Simulation::AdvanceResult Simulation::advanceTo(double targetTime, std::chrono::
 
         // Number of steps that fits both in the remaining simulated time and
         // in the remaining wall time budget.
-        double const stepSize = std::abs(sim_->dt) > 0.0 ? std::abs(sim_->dt) : 1.0;
-        double const stepsLeft = (targetTime - sim_->t) / stepSize;
+        double const step_size = std::abs(m_sim->dt) > 0.0 ? std::abs(m_sim->dt) : 1.0;
+        double const steps_left = (target_time - m_sim->t) / step_size;
         // Adaptive integrators can grow their timestep within a batch, so in
         // exact mode they advance one step at a time near the target.
-        bool const adaptive = !integratorDescription(currentIntegrator()).fixedTimestep;
-        if (exact && stepsLeft <= (adaptive ? 1.0 : 2.0))
+        bool const adaptive = !integrator_description(current_integrator()).fixed_timestep;
+        if (exact && steps_left <= (adaptive ? 1.0 : 2.0))
         {
             // Let REBOUND shorten the final step(s) to finish exactly on time.
-            auto const before = sim_->steps_done;
-            reb_simulation_integrate(sim_.get(), targetTime);
-            result.steps += sim_->steps_done - before;
-            result.reachedTarget = !hasStopped();
-            if (options.afterBatch)
-                options.afterBatch(*this);
+            auto const before = m_sim->steps_done;
+            reb_simulation_integrate(m_sim.get(), target_time);
+            result.steps += m_sim->steps_done - before;
+            result.reached_target = !has_stopped();
+            if (options.after_batch)
+                options.after_batch(*this);
             return result;
         }
-        auto byTime = static_cast<std::size_t>(std::ceil(std::min(stepsLeft, static_cast<double>(maxBatch))));
+        auto by_time = static_cast<std::size_t>(std::ceil(std::min(steps_left, static_cast<double>(max_batch))));
         if (exact)
-            byTime = adaptive ? 1 : static_cast<std::size_t>(std::floor(stepsLeft - 1.0));
+            by_time = adaptive ? 1 : static_cast<std::size_t>(std::floor(steps_left - 1.0));
         // Stop regularly so that the caller can observe the trajectory (never
         // shortens a step: at least one full step per batch).
-        if (maxSpan >= 0.0 && std::isfinite(maxSpan))
-            byTime = std::min(byTime, static_cast<std::size_t>(std::min(maxSpan / stepSize, 1e9)));
-        std::size_t byWall = 1;
-        if (secondsPerStep_ > 0.0)
-            byWall = static_cast<std::size_t>((budget - elapsed) / secondsPerStep_);
-        auto const batch = std::clamp<std::size_t>(std::min(byTime, byWall), 1, maxBatch);
+        if (max_span >= 0.0 && std::isfinite(max_span))
+            by_time = std::min(by_time, static_cast<std::size_t>(std::min(max_span / step_size, 1e9)));
+        std::size_t by_wall = 1;
+        if (m_seconds_per_step > 0.0)
+            by_wall = static_cast<std::size_t>((budget - elapsed) / m_seconds_per_step);
+        auto const batch = std::clamp<std::size_t>(std::min(by_time, by_wall), 1, max_batch);
 
-        auto const batchStart = clock::now();
-        reb_simulation_steps(sim_.get(), batch);
-        double const batchSeconds = std::chrono::duration<double>(clock::now() - batchStart).count();
-        double const perStep = batchSeconds / static_cast<double>(batch);
-        secondsPerStep_ = secondsPerStep_ > 0.0 ? 0.7 * secondsPerStep_ + 0.3 * perStep : perStep;
+        auto const batch_start = clock::now();
+        reb_simulation_steps(m_sim.get(), batch);
+        double const batch_seconds = std::chrono::duration<double>(clock::now() - batch_start).count();
+        double const per_step = batch_seconds / static_cast<double>(batch);
+        m_seconds_per_step = m_seconds_per_step > 0.0 ? 0.7 * m_seconds_per_step + 0.3 * per_step : per_step;
         result.steps += batch;
-        if (options.afterBatch)
-            maxSpan = options.afterBatch(*this);
+        if (options.after_batch)
+            max_span = options.after_batch(*this);
 
-        if (hasStopped())
+        if (has_stopped())
             return result;
     }
-    result.reachedTarget = true;
+    result.reached_target = true;
     return result;
 }
 
 void Simulation::step(std::size_t count)
 {
-    if (!hasStopped() && sim_->N > 0)
-        reb_simulation_steps(sim_.get(), count);
+    if (!has_stopped() && m_sim->N > 0)
+        reb_simulation_steps(m_sim.get(), count);
 }
 
-std::string_view Simulation::describeStatus(REB_STATUS status)
+std::string_view Simulation::describe_status(REB_STATUS status)
 {
     switch (status)
     {
@@ -559,13 +559,13 @@ std::string_view Simulation::describeStatus(REB_STATUS status)
     return "Unknown status";
 }
 
-IntegratorType Simulation::currentIntegrator() const
+IntegratorType Simulation::current_integrator() const
 {
-    if (sim_->integrator.name)
+    if (m_sim->integrator.name)
     {
-        std::string_view const name = sim_->integrator.name;
-        auto const it = std::ranges::find(integratorDescriptions, name, &IntegratorDescription::reboundName);
-        if (it != integratorDescriptions.end())
+        std::string_view const name = m_sim->integrator.name;
+        auto const it = std::ranges::find(integrator_descriptions, name, &IntegratorDescription::rebound_name);
+        if (it != integrator_descriptions.end())
             return it->type;
     }
     return IntegratorType::IAS15;
@@ -573,60 +573,60 @@ IntegratorType Simulation::currentIntegrator() const
 
 double Simulation::energy() const
 {
-    return reb_simulation_energy(sim_.get());
+    return reb_simulation_energy(m_sim.get());
 }
 
-double Simulation::relativeEnergyError() const
+double Simulation::relative_energy_error() const
 {
-    if (initialEnergy_ == 0.0)
+    if (m_initial_energy == 0.0)
         return std::abs(energy());
-    return std::abs((energy() - initialEnergy_) / initialEnergy_);
+    return std::abs((energy() - m_initial_energy) / m_initial_energy);
 }
 
-reb_vec3d Simulation::angularMomentum() const
+reb_vec3d Simulation::angular_momentum() const
 {
-    return reb_simulation_angular_momentum(sim_.get());
+    return reb_simulation_angular_momentum(m_sim.get());
 }
 
-double Simulation::relativeAngularMomentumError() const
+double Simulation::relative_angular_momentum_error() const
 {
-    auto const L = angularMomentum();
-    auto const& L0 = initialAngularMomentum_;
-    double const dx = L.x - L0.x, dy = L.y - L0.y, dz = L.z - L0.z;
-    double const norm0 = std::sqrt(L0.x * L0.x + L0.y * L0.y + L0.z * L0.z);
+    auto const l = angular_momentum();
+    auto const& l0 = m_initial_angular_momentum;
+    double const dx = l.x - l0.x, dy = l.y - l0.y, dz = l.z - l0.z;
+    double const norm0 = std::sqrt(l0.x * l0.x + l0.y * l0.y + l0.z * l0.z);
     double const diff = std::sqrt(dx * dx + dy * dy + dz * dz);
     return norm0 > 0.0 ? diff / norm0 : diff;
 }
 
-std::string_view Simulation::nameOf(std::size_t index) const
+std::string_view Simulation::name_of(std::size_t index) const
 {
-    if (index >= sim_->N || !sim_->particles[index].name)
+    if (index >= m_sim->N || !m_sim->particles[index].name)
         return {};
-    return sim_->particles[index].name;
+    return m_sim->particles[index].name;
 }
 
-Color Simulation::colorOf(std::size_t index) const
+Color Simulation::color_of(std::size_t index) const
 {
-    auto const name = nameOf(index);
+    auto const name = name_of(index);
     if (!name.empty())
     {
-        if (auto const it = colorsByName_.find(std::string(name)); it != colorsByName_.end())
+        if (auto const it = m_colors_by_name.find(std::string(name)); it != m_colors_by_name.end())
             return it->second;
     }
-    return defaultColor(index);
+    return default_color(index);
 }
 
-void Simulation::setColor(std::size_t index, Color color)
+void Simulation::set_color(std::size_t index, Color color)
 {
-    if (auto const name = nameOf(index); !name.empty())
-        colorsByName_[std::string(name)] = color;
+    if (auto const name = name_of(index); !name.empty())
+        m_colors_by_name[std::string(name)] = color;
 }
 
-std::vector<LogMessage> Simulation::drainMessages()
+std::vector<LogMessage> Simulation::drain_messages()
 {
     std::vector<LogMessage> messages;
     std::array<char, 1024> buffer {};
-    while (reb_pop_message(sim_->messages, buffer.data()))
+    while (reb_pop_message(m_sim->messages, buffer.data()))
     {
         LogMessage message;
         switch (buffer[0])
@@ -647,55 +647,55 @@ std::vector<LogMessage> Simulation::drainMessages()
     return messages;
 }
 
-std::expected<void, std::string> Simulation::saveSnapshot(std::filesystem::path const& path, bool overwrite)
+std::expected<void, std::string> Simulation::save_snapshot(std::filesystem::path const& path, bool overwrite)
 {
     std::error_code ec;
     if (overwrite && std::filesystem::exists(path, ec) && !std::filesystem::remove(path, ec))
-        return std::unexpected(std::format("Cannot overwrite {}: {}", pathString(path), ec.message()));
+        return std::unexpected(std::format("Cannot overwrite {}: {}", path_string(path), ec.message()));
 
-    reb_simulation_save_to_file(sim_.get(), pathString(path).c_str());
+    reb_simulation_save_to_file(m_sim.get(), path_string(path).c_str());
     if (!std::filesystem::exists(path, ec))
-        return std::unexpected(std::format("REBOUND could not write {}", pathString(path)));
+        return std::unexpected(std::format("REBOUND could not write {}", path_string(path)));
     return {};
 }
 
-std::expected<void, std::string> Simulation::startArchive(std::filesystem::path const& path, double interval,
+std::expected<void, std::string> Simulation::start_archive(std::filesystem::path const& path, double interval,
     bool overwrite)
 {
     if (!(interval > 0.0))
         return std::unexpected("The archive interval must be positive.");
     std::error_code ec;
     if (overwrite && std::filesystem::exists(path, ec) && !std::filesystem::remove(path, ec))
-        return std::unexpected(std::format("Cannot overwrite {}: {}", pathString(path), ec.message()));
+        return std::unexpected(std::format("Cannot overwrite {}: {}", path_string(path), ec.message()));
 
     // Force REBOUND to schedule the next output from the current time.
-    sim_->simulationarchive_auto_interval = 0.0;
-    reb_simulation_save_to_file_interval(sim_.get(), pathString(path).c_str(), interval);
+    m_sim->simulationarchive_auto_interval = 0.0;
+    reb_simulation_save_to_file_interval(m_sim.get(), path_string(path).c_str(), interval);
     return {};
 }
 
-void Simulation::stopArchive()
+void Simulation::stop_archive()
 {
-    std::free(sim_->simulationarchive_filename);
-    sim_->simulationarchive_filename = nullptr;
-    sim_->simulationarchive_auto_interval = 0.0;
+    std::free(m_sim->simulationarchive_filename);
+    m_sim->simulationarchive_filename = nullptr;
+    m_sim->simulationarchive_auto_interval = 0.0;
 }
 
-SimulationSetup Simulation::captureSetup(SimulationSetup const& base) const
+SimulationSetup Simulation::capture_setup(SimulationSetup const& base) const
 {
     SimulationSetup setup = base;
     setup.bodies.clear();
-    setup.moveToCom = false; // positions are already in the frame we want
-    setup.integrator.dt = sim_->dt;
+    setup.move_to_com = false; // positions are already in the frame we want
+    setup.integrator.dt = m_sim->dt;
 
-    for (std::size_t i = 0; i < sim_->N; ++i)
+    for (std::size_t i = 0; i < m_sim->N; ++i)
     {
-        auto const& p = sim_->particles[i];
+        auto const& p = m_sim->particles[i];
         BodySpec body;
-        body.name = std::string(nameOf(i));
+        body.name = std::string(name_of(i));
         body.mass = p.m;
         body.radius = p.r;
-        body.color = colorOf(i);
+        body.color = color_of(i);
         body.mode = BodyInitMode::Cartesian;
         body.position = { p.x, p.y, p.z };
         body.velocity = { p.vx, p.vy, p.vz };

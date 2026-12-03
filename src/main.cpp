@@ -40,7 +40,7 @@
 namespace
 {
 
-void glfwErrorCallback(int error, char const* description)
+void glfw_error_callback(int error, char const* description)
 {
     std::println(stderr, "GLFW error {}: {}", error, description);
 }
@@ -66,7 +66,7 @@ struct WindowDeleter
 struct Options
 {
     std::optional<std::filesystem::path> file; // project or REBOUND file to open
-    std::optional<std::filesystem::path> saveProject;
+    std::optional<std::filesystem::path> save_project;
     std::optional<std::size_t> preset;
     bool run = false;
     bool orbits = false;
@@ -75,7 +75,7 @@ struct Options
     int frames = 120;
 };
 
-void printUsage()
+void print_usage()
 {
     std::println("Usage: rebound-gui [options] [FILE]");
     std::println("  FILE                 project (.rgproj) or REBOUND binary file to open");
@@ -90,10 +90,10 @@ void printUsage()
     std::println("  --save-project FILE  save a project after --frames frames and quit");
 }
 
-std::optional<Options> parseOptions(std::span<char* const> args)
+std::optional<Options> parse_options(std::span<char* const> args)
 {
     Options options;
-    auto parseInt = [](std::string_view text) -> std::optional<int> {
+    auto parse_int = [](std::string_view text) -> std::optional<int> {
         int value = 0;
         auto const [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
         if (ec != std::errc {} || ptr != text.data() + text.size() || value < 0)
@@ -103,10 +103,10 @@ std::optional<Options> parseOptions(std::span<char* const> args)
     for (std::size_t i = 1; i < args.size(); ++i)
     {
         std::string_view const arg = args[i];
-        bool const hasValue = i + 1 < args.size();
+        bool const has_value = i + 1 < args.size();
         if (arg == "--help" || arg == "-h")
         {
-            printUsage();
+            print_usage();
             std::exit(EXIT_SUCCESS);
         }
         else if (arg == "--run")
@@ -117,21 +117,21 @@ std::optional<Options> parseOptions(std::span<char* const> args)
         {
             options.orbits = true;
         }
-        else if (arg == "--preset" && hasValue)
+        else if (arg == "--preset" && has_value)
         {
-            auto const value = parseInt(args[++i]);
+            auto const value = parse_int(args[++i]);
             if (!value)
                 return std::nullopt;
             options.preset = static_cast<std::size_t>(*value);
         }
-        else if (arg == "--frames" && hasValue)
+        else if (arg == "--frames" && has_value)
         {
-            auto const value = parseInt(args[++i]);
+            auto const value = parse_int(args[++i]);
             if (!value)
                 return std::nullopt;
             options.frames = *value;
         }
-        else if (arg == "--speed" && hasValue)
+        else if (arg == "--speed" && has_value)
         {
             std::string_view const text = args[++i];
             double value = 0.0;
@@ -140,13 +140,13 @@ std::optional<Options> parseOptions(std::span<char* const> args)
                 return std::nullopt;
             options.speed = value;
         }
-        else if (arg == "--screenshot" && hasValue)
+        else if (arg == "--screenshot" && has_value)
         {
             options.screenshot = args[++i];
         }
-        else if (arg == "--save-project" && hasValue)
+        else if (arg == "--save-project" && has_value)
         {
-            options.saveProject = args[++i];
+            options.save_project = args[++i];
         }
         else if (!arg.starts_with('-') && !options.file)
         {
@@ -164,19 +164,19 @@ std::optional<Options> parseOptions(std::span<char* const> args)
 
 int main(int argc, char** argv)
 {
-    auto const options = parseOptions(std::span(argv, static_cast<std::size_t>(argc)));
+    auto const options = parse_options(std::span(argv, static_cast<std::size_t>(argc)));
     if (!options)
     {
-        printUsage();
+        print_usage();
         return EXIT_FAILURE;
     }
 
-    glfwSetErrorCallback(glfwErrorCallback);
+    glfwSetErrorCallback(glfw_error_callback);
     GlfwContext glfw;
     if (!glfw.ok)
         return EXIT_FAILURE;
 
-    char const* glslVersion = "#version 150";
+    char const* glsl_version = "#version 150";
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
@@ -185,9 +185,9 @@ int main(int argc, char** argv)
 #endif
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    float const contentScale = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor());
-    std::unique_ptr<GLFWwindow, WindowDeleter> window(glfwCreateWindow(static_cast<int>(1600 * contentScale),
-        static_cast<int>(950 * contentScale), "REBOUND GUI", nullptr, nullptr));
+    float const content_scale = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor());
+    std::unique_ptr<GLFWwindow, WindowDeleter> window(glfwCreateWindow(static_cast<int>(1600 * content_scale),
+        static_cast<int>(950 * content_scale), "REBOUND GUI", nullptr, nullptr));
     if (!window)
         return EXIT_FAILURE;
     glfwMakeContextCurrent(window.get());
@@ -199,48 +199,48 @@ int main(int argc, char** argv)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
-    style.ScaleAllSizes(contentScale);
-    style.FontScaleDpi = contentScale;
+    style.ScaleAllSizes(content_scale);
+    style.FontScaleDpi = content_scale;
     style.WindowRounding = 4.0f;
     style.FrameRounding = 3.0f;
 
     ImGui_ImplGlfw_InitForOpenGL(window.get(), true);
-    ImGui_ImplOpenGL3_Init(glslVersion);
+    ImGui_ImplOpenGL3_Init(glsl_version);
     rgui::fileDialog::initialize(window.get());
 
     {
         rgui::Application app;
-        if (options->preset && !app.loadPreset(*options->preset))
+        if (options->preset && !app.load_preset(*options->preset))
         {
-            printUsage();
+            print_usage();
             return EXIT_FAILURE;
         }
         if (options->orbits)
         {
-            auto settings = app.viewSettings();
-            settings.showOrbits = true;
-            app.setViewSettings(settings);
+            auto settings = app.view_settings();
+            settings.show_orbits = true;
+            app.set_view_settings(settings);
         }
-        if (options->file && !app.openFile(*options->file))
+        if (options->file && !app.open_file(*options->file))
             std::println(stderr, "Cannot open {}", options->file->string());
         if (options->speed)
-            app.setSpeed(*options->speed);
-        app.setRunning(options->run);
+            app.set_speed(*options->speed);
+        app.set_running(options->run);
 
-        int frameCount = 0;
+        int frame_count = 0;
         std::string title;
-        bool const scripted = options->screenshot || options->saveProject;
-        while (!app.wantsToQuit())
+        bool const scripted = options->screenshot || options->save_project;
+        while (!app.wants_to_quit())
         {
             if (glfwWindowShouldClose(window.get()))
             {
                 // The application asks about unsaved changes first.
                 glfwSetWindowShouldClose(window.get(), GLFW_FALSE);
-                app.requestQuit();
+                app.request_quit();
             }
-            if (auto newTitle = app.windowTitle(); newTitle != title)
+            if (auto new_title = app.window_title(); new_title != title)
             {
-                title = std::move(newTitle);
+                title = std::move(new_title);
                 glfwSetWindowTitle(window.get(), title.c_str());
             }
             glfwPollEvents();
@@ -263,16 +263,16 @@ int main(int argc, char** argv)
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
-            app.afterRender(width, height, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
-            if (scripted && ++frameCount >= options->frames)
+            app.after_render(width, height, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+            if (scripted && ++frame_count >= options->frames)
             {
                 if (options->screenshot)
                 {
-                    if (auto error = rgui::writePng(*options->screenshot, { 0, 0, width, height }, height))
+                    if (auto error = rgui::write_png(*options->screenshot, { 0, 0, width, height }, height))
                         std::println(stderr, "{}", *error);
                 }
-                if (options->saveProject && !app.saveProjectTo(*options->saveProject))
-                    std::println(stderr, "Cannot save {}", options->saveProject->string());
+                if (options->save_project && !app.save_project_to(*options->save_project))
+                    std::println(stderr, "Cannot save {}", options->save_project->string());
                 break;
             }
             glfwSwapBuffers(window.get());

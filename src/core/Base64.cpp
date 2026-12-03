@@ -29,7 +29,7 @@ namespace
 
 constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-constexpr std::array<std::int8_t, 256> decodeTable = [] {
+constexpr std::array<std::int8_t, 256> decode_table = [] {
     std::array<std::int8_t, 256> table {};
     table.fill(-1);
     for (std::size_t i = 0; i < alphabet.size(); ++i)
@@ -39,7 +39,7 @@ constexpr std::array<std::int8_t, 256> decodeTable = [] {
 
 } // namespace
 
-std::string base64Encode(std::string_view data)
+std::string base64_encode(std::string_view data)
 {
     std::string out;
     out.reserve((data.size() + 2) / 3 * 4);
@@ -66,7 +66,7 @@ std::string base64Encode(std::string_view data)
     return out;
 }
 
-std::optional<std::string> base64Decode(std::string_view text)
+std::optional<std::string> base64_decode(std::string_view text)
 {
     std::string out;
     out.reserve(text.size() / 4 * 3);
@@ -82,7 +82,7 @@ std::optional<std::string> base64Decode(std::string_view text)
             ++padding;
             continue;
         }
-        auto const value = decodeTable[static_cast<unsigned char>(c)];
+        auto const value = decode_table[static_cast<unsigned char>(c)];
         if (value < 0 || padding > 0)
             return std::nullopt; // invalid character, or data after the padding
         accumulator = accumulator << 6 | static_cast<std::uint32_t>(value);

@@ -28,8 +28,8 @@ namespace rgui
 
 struct SetupPanelState
 {
-    std::optional<std::size_t> selectedBody;
-    int presetIndex = 0;
+    std::optional<std::size_t> selected_body;
+    int preset_index = 0;
 };
 
 struct SetupPanelResult
@@ -37,10 +37,10 @@ struct SetupPanelResult
     bool changed = false; // the setup was edited
     // The user asked to load this preset. The panel does not replace the setup
     // itself: the application first asks about unsaved changes.
-    std::optional<std::size_t> presetRequested;
+    std::optional<std::size_t> preset_requested;
 };
 
 // Editor for the initial conditions, integrator and physics options.
-SetupPanelResult drawSetupPanel(SimulationSetup& setup, SetupPanelState& state);
+SetupPanelResult draw_setup_panel(SimulationSetup& setup, SetupPanelState& state);
 
 } // namespace rgui

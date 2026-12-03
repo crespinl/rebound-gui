@@ -47,9 +47,9 @@ BodySpec cartesian(std::string name, double mass, std::array<double, 3> position
 
 struct Elements
 {
-    double a = 1.0, e = 0.0, inc = 0.0, Omega = 0.0, omega = 0.0, anomaly = 0.0;
-    AnomalyType anomalyType = AnomalyType::True;
-    int primary = primaryJacobi;
+    double a = 1.0, e = 0.0, inc = 0.0, big_omega = 0.0, omega = 0.0, anomaly = 0.0;
+    AnomalyType anomaly_type = AnomalyType::True;
+    int primary = primary_jacobi;
 };
 
 BodySpec orbital(std::string name, double mass, Elements const& el, Color color, double radius = 0.0)
@@ -64,17 +64,17 @@ BodySpec orbital(std::string name, double mass, Elements const& el, Color color,
     b.a = el.a;
     b.e = el.e;
     b.inc = el.inc;
-    b.Omega = el.Omega;
+    b.big_omega = el.big_omega;
     b.omega = el.omega;
     b.anomaly = el.anomaly;
-    b.anomalyType = el.anomalyType;
+    b.anomaly_type = el.anomaly_type;
     return b;
 }
 
-SimulationSetup inAuYearMsun(SimulationSetup setup)
+SimulationSetup in_au_year_msun(SimulationSetup setup)
 {
     setup.units = UnitSystem::AuYearMsun;
-    setup.G = unitInfo(UnitSystem::AuYearMsun).G;
+    setup.g = unit_info(UnitSystem::AuYearMsun).g;
     return setup;
 }
 
@@ -88,7 +88,7 @@ struct PlanetData
     std::string_view name;
     double mass;                                                 // Msun
     double radius;                                               // AU
-    double a, e, inc, meanLongitude, longitudePerihelion, Omega; // AU, -, degrees
+    double a, e, inc, mean_longitude, longitude_perihelion, big_omega; // AU, -, degrees
     Color color;
 };
 
@@ -111,8 +111,8 @@ constexpr std::array planets {
         131.78422574, { 0.35f, 0.45f, 0.95f } },
 };
 
-constexpr Color sunColor { 1.0f, 0.85f, 0.35f };
-constexpr double sunRadius = 0.00465047; // AU
+constexpr Color sun_color { 1.0f, 0.85f, 0.35f };
+constexpr double sun_radius = 0.00465047; // AU
 
 BodySpec planet(PlanetData const& p)
 {
@@ -121,38 +121,38 @@ BodySpec planet(PlanetData const& p)
     el.a = p.a;
     el.e = p.e;
     el.inc = p.inc * deg;
-    el.Omega = p.Omega * deg;
-    el.omega = (p.longitudePerihelion - p.Omega) * deg;
-    el.anomaly = (p.meanLongitude - p.longitudePerihelion) * deg;
-    el.anomalyType = AnomalyType::Mean;
+    el.big_omega = p.big_omega * deg;
+    el.omega = (p.longitude_perihelion - p.big_omega) * deg;
+    el.anomaly = (p.mean_longitude - p.longitude_perihelion) * deg;
+    el.anomaly_type = AnomalyType::Mean;
     return orbital(std::string(p.name), p.mass, el, p.color, p.radius);
 }
 
-SimulationSetup solarSystem()
+SimulationSetup solar_system()
 {
-    auto setup = inAuYearMsun({});
+    auto setup = in_au_year_msun({});
     setup.title = "Solar system (J2000)";
     setup.integrator.type = IntegratorType::WHFast;
     setup.integrator.dt = 0.005; // yr, ~1/50 of Mercury's period
-    setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sunColor, sunRadius));
+    setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sun_color, sun_radius));
     for (auto const& p : planets)
         setup.bodies.push_back(planet(p));
     return setup;
 }
 
-SimulationSetup innerSolarSystem()
+SimulationSetup inner_solar_system()
 {
-    auto setup = inAuYearMsun({});
+    auto setup = in_au_year_msun({});
     setup.title = "Inner solar system + Jupiter";
     setup.integrator.type = IntegratorType::IAS15;
     setup.integrator.dt = 0.001;
-    setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sunColor, sunRadius));
+    setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sun_color, sun_radius));
     for (auto const& p : std::span(planets).first(5))
         setup.bodies.push_back(planet(p));
     return setup;
 }
 
-SimulationSetup figureEight()
+SimulationSetup figure_eight()
 {
     // Chenciner & Montgomery (2000), initial conditions from Simo.
     SimulationSetup setup;
@@ -161,25 +161,25 @@ SimulationSetup figureEight()
     setup.integrator.dt = 1e-3;
     // The acceleration of the middle body vanishes at the symmetric points,
     // which makes the per-particle PRS23 criterion collapse the timestep.
-    setup.integrator.ias15AdaptiveMode = Ias15AdaptiveMode::Global;
+    setup.integrator.ias15_adaptive_mode = Ias15AdaptiveMode::Global;
     constexpr double x = 0.97000436, y = -0.24308753;
     constexpr double vx = -0.93240737, vy = -0.86473146;
-    setup.bodies.push_back(cartesian("A", 1.0, { x, y, 0.0 }, { -vx / 2, -vy / 2, 0.0 }, defaultColor(0), 0.02));
-    setup.bodies.push_back(cartesian("B", 1.0, { -x, -y, 0.0 }, { -vx / 2, -vy / 2, 0.0 }, defaultColor(1), 0.02));
-    setup.bodies.push_back(cartesian("C", 1.0, { 0.0, 0.0, 0.0 }, { vx, vy, 0.0 }, defaultColor(2), 0.02));
+    setup.bodies.push_back(cartesian("A", 1.0, { x, y, 0.0 }, { -vx / 2, -vy / 2, 0.0 }, default_color(0), 0.02));
+    setup.bodies.push_back(cartesian("B", 1.0, { -x, -y, 0.0 }, { -vx / 2, -vy / 2, 0.0 }, default_color(1), 0.02));
+    setup.bodies.push_back(cartesian("C", 1.0, { 0.0, 0.0, 0.0 }, { vx, vy, 0.0 }, default_color(2), 0.02));
     return setup;
 }
 
-SimulationSetup resonantPair()
+SimulationSetup resonant_pair()
 {
     SimulationSetup setup;
     setup.title = "Two planets near the 2:1 resonance";
     setup.integrator.type = IntegratorType::WHFast;
     setup.integrator.dt = 0.02; // inner period is 2 pi
-    setup.bodies.push_back(cartesian("Star", 1.0, {}, {}, sunColor, 0.005));
-    setup.bodies.push_back(orbital("b", 1e-3, { .a = 1.0, .e = 0.05 }, defaultColor(0), 5e-4));
+    setup.bodies.push_back(cartesian("Star", 1.0, {}, {}, sun_color, 0.005));
+    setup.bodies.push_back(orbital("b", 1e-3, { .a = 1.0, .e = 0.05 }, default_color(0), 5e-4));
     setup.bodies.push_back(
-        orbital("c", 1e-3, { .a = 1.5874, .e = 0.05, .omega = 1.0, .anomaly = 2.0 }, defaultColor(1), 5e-4));
+        orbital("c", 1e-3, { .a = 1.5874, .e = 0.05, .omega = 1.0, .anomaly = 2.0 }, default_color(1), 5e-4));
     return setup;
 }
 
@@ -189,79 +189,79 @@ SimulationSetup circumbinary()
     setup.title = "Circumbinary planet";
     setup.integrator.type = IntegratorType::IAS15;
     setup.integrator.dt = 1e-3;
-    setup.bodies.push_back(cartesian("Star A", 1.0, {}, {}, sunColor, 0.01));
+    setup.bodies.push_back(cartesian("Star A", 1.0, {}, {}, sun_color, 0.01));
     setup.bodies.push_back(orbital("Star B", 0.5, { .a = 1.0, .e = 0.3 }, { 1.0f, 0.5f, 0.3f }, 0.007));
-    setup.bodies.push_back(orbital("Planet", 1e-4, { .a = 4.0, .e = 0.02, .inc = 5.0 * deg }, defaultColor(0)));
+    setup.bodies.push_back(orbital("Planet", 1e-4, { .a = 4.0, .e = 0.02, .inc = 5.0 * deg }, default_color(0)));
     return setup;
 }
 
-SimulationSetup asteroidBelt()
+SimulationSetup asteroid_belt()
 {
-    auto setup = inAuYearMsun({});
+    auto setup = in_au_year_msun({});
     setup.title = "Asteroid belt perturbed by Jupiter";
     setup.integrator.type = IntegratorType::WHFast;
     setup.integrator.dt = 0.05; // yr
-    setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sunColor, sunRadius));
+    setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sun_color, sun_radius));
     setup.bodies.push_back(planet(planets[4]));
 
     std::mt19937_64 rng(42); // fixed seed: the preset is reproducible
-    std::uniform_real_distribution<double> semiMajor(2.0, 3.6), ecc(0.0, 0.15), incl(0.0, 8.0 * deg),
+    std::uniform_real_distribution<double> semi_major(2.0, 3.6), ecc(0.0, 0.15), incl(0.0, 8.0 * deg),
         angle(0.0, 2.0 * std::numbers::pi);
     for (int i = 0; i < 500; ++i)
     {
-        Elements el { .a = semiMajor(rng), .e = ecc(rng), .inc = incl(rng), .Omega = angle(rng), .omega = angle(rng), .anomaly = angle(rng), .anomalyType = AnomalyType::Mean, .primary = 0 };
+        Elements el { .a = semi_major(rng), .e = ecc(rng), .inc = incl(rng), .big_omega = angle(rng), .omega = angle(rng), .anomaly = angle(rng), .anomaly_type = AnomalyType::Mean, .primary = 0 };
         setup.bodies.push_back(orbital(std::format("Asteroid {}", i + 1), 0.0, el, { 0.70f, 0.70f, 0.70f }));
     }
     return setup;
 }
 
-SimulationSetup compactSystem()
+SimulationSetup compact_system()
 {
     SimulationSetup setup;
     setup.title = "Unstable compact system (mergers)";
     setup.integrator.type = IntegratorType::Mercurius;
     setup.integrator.dt = 0.02; // inner period is 2 pi
-    setup.integrator.hybridRCritHill = 3.0;
+    setup.integrator.hybrid_r_crit_hill = 3.0;
     setup.collision = CollisionDetection::Direct; // the only search MERCURIUS supports
-    setup.collisionResolution = CollisionResolution::Merge;
-    setup.bodies.push_back(cartesian("Star", 1.0, {}, {}, sunColor, 0.005));
+    setup.collision_resolution = CollisionResolution::Merge;
+    setup.bodies.push_back(cartesian("Star", 1.0, {}, {}, sun_color, 0.005));
 
     std::mt19937_64 rng(7);
     std::uniform_real_distribution<double> angle(0.0, 2.0 * std::numbers::pi), ecc(0.0, 0.05),
         incl(0.0, 2.0 * deg);
     for (int i = 0; i < 8; ++i)
     {
-        Elements el { .a = 1.0 + 0.09 * i, .e = ecc(rng), .inc = incl(rng), .Omega = angle(rng), .omega = angle(rng), .anomaly = angle(rng) };
+        Elements el { .a = 1.0 + 0.09 * i, .e = ecc(rng), .inc = incl(rng), .big_omega = angle(rng), .omega = angle(rng), .anomaly = angle(rng) };
         // Earth-like masses, radii inflated x5 to make collisions frequent.
-        setup.bodies.push_back(orbital(std::format("Planet {}", i + 1), 3e-5, el, defaultColor(i), 2e-4));
+        setup.bodies.push_back(orbital(std::format("Planet {}", i + 1), 3e-5, el, default_color(i), 2e-4));
     }
     return setup;
 }
 
-SimulationSetup singleStar()
+SimulationSetup single_star()
 {
     SimulationSetup setup;
     setup.title = "Empty system";
-    setup.bodies.push_back(cartesian("Star", 1.0, {}, {}, sunColor, 0.005));
+    setup.bodies.push_back(cartesian("Star", 1.0, {}, {}, sun_color, 0.005));
     return setup;
 }
 
-constexpr std::array presetList {
-    Preset { "Solar system (J2000)", "Sun and the eight planets, WHFast, AU/yr/Msun.", solarSystem },
-    Preset { "Inner solar system + Jupiter", "Mercury to Jupiter with IAS15.", innerSolarSystem },
-    Preset { "Figure-eight", "Three equal masses on a figure-eight choreography.", figureEight },
-    Preset { "2:1 resonant pair", "Two Jupiter-mass planets near the 2:1 mean motion resonance.", resonantPair },
+constexpr std::array preset_list {
+    Preset { "Solar system (J2000)", "Sun and the eight planets, WHFast, AU/yr/Msun.", solar_system },
+    Preset { "Inner solar system + Jupiter", "Mercury to Jupiter with IAS15.", inner_solar_system },
+    Preset { "Figure-eight", "Three equal masses on a figure-eight choreography.", figure_eight },
+    Preset { "2:1 resonant pair", "Two Jupiter-mass planets near the 2:1 mean motion resonance.", resonant_pair },
     Preset { "Circumbinary planet", "A planet orbiting an eccentric binary star.", circumbinary },
-    Preset { "Asteroid belt", "Jupiter and 500 massless asteroids (test particles).", asteroidBelt },
-    Preset { "Compact system (mergers)", "Eight closely packed planets, MERCURIUS + collisions.", compactSystem },
-    Preset { "Empty system", "A single star to start from scratch.", singleStar },
+    Preset { "Asteroid belt", "Jupiter and 500 massless asteroids (test particles).", asteroid_belt },
+    Preset { "Compact system (mergers)", "Eight closely packed planets, MERCURIUS + collisions.", compact_system },
+    Preset { "Empty system", "A single star to start from scratch.", single_star },
 };
 
 } // namespace
 
 std::span<Preset const> presets()
 {
-    return presetList;
+    return preset_list;
 }
 
 } // namespace rgui

@@ -53,6 +53,6 @@ using Result = std::expected<std::optional<std::filesystem::path>, std::string>;
 Result open(std::string_view title, std::span<Filter const> filters, std::filesystem::path const& start = {});
 // `suggested` gives the initial directory and file name.
 Result save(std::string_view title, std::span<Filter const> filters, std::filesystem::path const& suggested = {});
-Result pickFolder(std::string_view title, std::filesystem::path const& start = {});
+Result pick_folder(std::string_view title, std::filesystem::path const& start = {});
 
 } // namespace rgui::fileDialog

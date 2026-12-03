@@ -26,28 +26,28 @@
 namespace rgui
 {
 
-IntegratorDescription const& integratorDescription(IntegratorType type)
+IntegratorDescription const& integrator_description(IntegratorType type)
 {
-    auto const it = std::ranges::find(integratorDescriptions, type, &IntegratorDescription::type);
-    return it != integratorDescriptions.end() ? *it : integratorDescriptions.front();
+    auto const it = std::ranges::find(integrator_descriptions, type, &IntegratorDescription::type);
+    return it != integrator_descriptions.end() ? *it : integrator_descriptions.front();
 }
 
-std::optional<std::size_t> SimulationSetup::activeParticleCount() const
+std::optional<std::size_t> SimulationSetup::active_particle_count() const
 {
-    auto const isMassive = [](BodySpec const& b) { return b.mass != 0.0; };
-    auto const firstMassless = std::ranges::find_if_not(bodies, isMassive);
-    if (firstMassless == bodies.end())
+    auto const is_massive = [](BodySpec const& b) { return b.mass != 0.0; };
+    auto const first_massless = std::ranges::find_if_not(bodies, is_massive);
+    if (first_massless == bodies.end())
         return std::nullopt; // no test particles
-    if (std::ranges::any_of(firstMassless, bodies.end(), isMassive))
+    if (std::ranges::any_of(first_massless, bodies.end(), is_massive))
         return std::nullopt; // test particles are interleaved with massive ones
-    return static_cast<std::size_t>(std::ranges::distance(bodies.begin(), firstMassless));
+    return static_cast<std::size_t>(std::ranges::distance(bodies.begin(), first_massless));
 }
 
 std::vector<std::string> SimulationSetup::validate() const
 {
     std::vector<std::string> issues;
 
-    if (!std::isfinite(G) || G <= 0.0)
+    if (!std::isfinite(g) || g <= 0.0)
         issues.emplace_back("The gravitational constant G must be positive.");
 
     if (!std::isfinite(integrator.dt) || integrator.dt <= 0.0)
@@ -74,7 +74,7 @@ std::vector<std::string> SimulationSetup::validate() const
 
         if (i == 0)
             issues.emplace_back(std::format("{}: the first body needs Cartesian coordinates (there is no primary).", label));
-        if (body.primary != primaryJacobi && (body.primary < 0 || body.primary >= i))
+        if (body.primary != primary_jacobi && (body.primary < 0 || body.primary >= i))
             issues.emplace_back(std::format("{}: the primary must be a body defined before it.", label));
         if (body.e < 0.0)
             issues.emplace_back(std::format("{}: eccentricity cannot be negative.", label));
@@ -84,7 +84,7 @@ std::vector<std::string> SimulationSetup::validate() const
             issues.emplace_back(std::format("{}: bound orbits (e < 1) need a > 0.", label));
         if (body.e > 1.0 && body.a >= 0.0)
             issues.emplace_back(std::format("{}: hyperbolic orbits (e > 1) need a < 0.", label));
-        if (body.e > 1.0 && body.anomalyType == AnomalyType::True
+        if (body.e > 1.0 && body.anomaly_type == AnomalyType::True
             && std::cos(body.anomaly) <= -1.0 / body.e)
             issues.emplace_back(std::format("{}: this true anomaly is not reachable on the hyperbola.", label));
     }
@@ -92,7 +92,7 @@ std::vector<std::string> SimulationSetup::validate() const
     return issues;
 }
 
-Color defaultColor(std::size_t index)
+Color default_color(std::size_t index)
 {
     static constexpr std::array palette {
         Color { 0.36f, 0.62f, 0.95f },

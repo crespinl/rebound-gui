@@ -48,12 +48,12 @@ struct IntegratorDescription
 {
     IntegratorType type;
     std::string_view label;
-    std::string_view reboundName; // name passed to reb_simulation_set_integrator
+    std::string_view rebound_name; // name passed to reb_simulation_set_integrator
     std::string_view summary;
-    bool fixedTimestep;
+    bool fixed_timestep;
 };
 
-inline constexpr std::array integratorDescriptions {
+inline constexpr std::array integrator_descriptions {
     IntegratorDescription { IntegratorType::IAS15, "IAS15", "ias15",
         "15th order, adaptive timestep, accurate to machine precision. Best general choice, handles close encounters.",
         false },
@@ -71,7 +71,7 @@ inline constexpr std::array integratorDescriptions {
         "Adaptive Gragg-Bulirsch-Stoer. Accuracy set by relative/absolute tolerances.", false },
 };
 
-IntegratorDescription const& integratorDescription(IntegratorType type);
+IntegratorDescription const& integrator_description(IntegratorType type);
 
 // How IAS15 chooses its timestep (values match REBOUND's enum).
 enum class Ias15AdaptiveMode
@@ -82,8 +82,8 @@ enum class Ias15AdaptiveMode
     Aarseth85 = 3,  // Aarseth (1985)
 };
 
-inline constexpr std::array ias15AdaptiveModeNames { "Individual", "Global", "PRS23 (default)", "Aarseth 1985" };
-inline constexpr std::array ias15AdaptiveModeCodeNames { "individual", "global", "prs23", "aarseth85" };
+inline constexpr std::array ias15_adaptive_mode_names { "Individual", "Global", "PRS23 (default)", "Aarseth 1985" };
+inline constexpr std::array ias15_adaptive_mode_code_names { "individual", "global", "prs23", "aarseth85" };
 
 enum class WHFastCoordinates
 {
@@ -93,9 +93,9 @@ enum class WHFastCoordinates
     Barycentric = 3,
 };
 
-inline constexpr std::array whfastCoordinateNames { "Jacobi", "Democratic heliocentric", "WHDS", "Barycentric" };
-inline constexpr std::array whfastCoordinateCodeNames { "jacobi", "democraticheliocentric", "whds", "barycentric" };
-inline constexpr std::array whfastCorrectorOrders { 0u, 3u, 5u, 7u, 11u, 17u };
+inline constexpr std::array whfast_coordinate_names { "Jacobi", "Democratic heliocentric", "WHDS", "Barycentric" };
+inline constexpr std::array whfast_coordinate_code_names { "jacobi", "democraticheliocentric", "whds", "barycentric" };
+inline constexpr std::array whfast_corrector_orders { 0u, 3u, 5u, 7u, 11u, 17u };
 
 struct IntegratorSettings
 {
@@ -103,21 +103,21 @@ struct IntegratorSettings
     double dt = 1e-3; // initial timestep for adaptive integrators
 
     // IAS15
-    double ias15Epsilon = 1e-9;
-    double ias15MinDt = 0.0;
-    Ias15AdaptiveMode ias15AdaptiveMode = Ias15AdaptiveMode::PRS23;
+    double ias15_epsilon = 1e-9;
+    double ias15_min_dt = 0.0;
+    Ias15AdaptiveMode ias15_adaptive_mode = Ias15AdaptiveMode::PRS23;
 
     // WHFast
-    unsigned whfastCorrector = 0;
-    WHFastCoordinates whfastCoordinates = WHFastCoordinates::Jacobi;
-    bool whfastSafeMode = true;
+    unsigned whfast_corrector = 0;
+    WHFastCoordinates whfast_coordinates = WHFastCoordinates::Jacobi;
+    bool whfast_safe_mode = true;
 
     // MERCURIUS / TRACE
-    double hybridRCritHill = 3.0;
+    double hybrid_r_crit_hill = 3.0;
 
     // Bulirsch-Stoer
-    double bsEpsRel = 1e-9;
-    double bsEpsAbs = 1e-9;
+    double bs_eps_rel = 1e-9;
+    double bs_eps_abs = 1e-9;
 
     friend bool operator==(IntegratorSettings const&, IntegratorSettings const&) = default;
 };
@@ -166,7 +166,7 @@ enum class AnomalyType
 
 // Index meaning "center of mass of all previously added bodies" (Jacobi
 // coordinates). This is REBOUND's default when no primary is given.
-inline constexpr int primaryJacobi = -1;
+inline constexpr int primary_jacobi = -1;
 
 struct BodySpec
 {
@@ -182,14 +182,14 @@ struct BodySpec
     std::array<double, 3> velocity { 0.0, 0.0, 0.0 };
 
     // Orbital elements (angles in radians)
-    int primary = primaryJacobi;
+    int primary = primary_jacobi;
     double a = 1.0;
     double e = 0.0;
     double inc = 0.0;
-    double Omega = 0.0;
+    double big_omega = 0.0;
     double omega = 0.0;
     double anomaly = 0.0;
-    AnomalyType anomalyType = AnomalyType::True;
+    AnomalyType anomaly_type = AnomalyType::True;
 
     friend bool operator==(BodySpec const&, BodySpec const&) = default;
 };
@@ -203,22 +203,22 @@ struct SimulationSetup
 {
     std::string title = "Untitled simulation";
     UnitSystem units = UnitSystem::Code;
-    double G = 1.0;
+    double g = 1.0;
 
     IntegratorSettings integrator;
     GravityMode gravity = GravityMode::Basic;
     double softening = 0.0;
 
     CollisionDetection collision = CollisionDetection::None;
-    CollisionResolution collisionResolution = CollisionResolution::Merge;
+    CollisionResolution collision_resolution = CollisionResolution::Merge;
 
-    bool moveToCom = true;
+    bool move_to_com = true;
 
     std::vector<BodySpec> bodies;
 
     // Number of active (massive) particles if all massless bodies come after
     // the massive ones, which lets REBOUND skip their gravity. Otherwise empty.
-    std::optional<std::size_t> activeParticleCount() const;
+    std::optional<std::size_t> active_particle_count() const;
 
     // Human readable problems that prevent building the simulation.
     std::vector<std::string> validate() const;
@@ -227,6 +227,6 @@ struct SimulationSetup
 };
 
 // Colors cycled through for new bodies.
-Color defaultColor(std::size_t index);
+Color default_color(std::size_t index);
 
 } // namespace rgui

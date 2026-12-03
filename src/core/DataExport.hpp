@@ -33,7 +33,7 @@ class Simulation;
 struct CsvOptions
 {
     // Also write osculating orbital elements (heliocentric: relative to particle 0).
-    bool orbitalElements = true;
+    bool orbital_elements = true;
 };
 
 // Writes particle states as CSV, one row per particle and output time.
@@ -41,33 +41,33 @@ struct CsvOptions
 class CsvRecorder
 {
 public:
-    std::expected<void, std::string> open(std::filesystem::path const& path, double interval, double startTime,
+    std::expected<void, std::string> open(std::filesystem::path const& path, double interval, double start_time,
         CsvOptions options = {});
     void close();
-    bool isOpen() const { return file_.is_open(); }
+    bool is_open() const { return m_file.is_open(); }
 
     // Next simulation time at which a row block is due. Empty when closed.
-    std::optional<double> nextOutputTime() const;
+    std::optional<double> next_output_time() const;
     // Write a block of rows if the simulation reached the next output time.
-    void recordIfDue(Simulation const& simulation);
+    void record_if_due(Simulation const& simulation);
     // Unconditionally write the current state.
     void record(Simulation const& simulation);
 
-    std::filesystem::path const& path() const { return path_; }
-    std::size_t blocksWritten() const { return blocks_; }
-    double interval() const { return interval_; }
+    std::filesystem::path const& path() const { return m_path; }
+    std::size_t blocks_written() const { return m_blocks; }
+    double interval() const { return m_interval; }
 
 private:
-    std::ofstream file_;
-    std::filesystem::path path_;
-    CsvOptions options_;
-    double interval_ = 0.0;
-    double next_ = 0.0;
-    std::size_t blocks_ = 0;
+    std::ofstream m_file;
+    std::filesystem::path m_path;
+    CsvOptions m_options;
+    double m_interval = 0.0;
+    double m_next = 0.0;
+    std::size_t m_blocks = 0;
 };
 
 // Write the current state of `simulation` to a new CSV file.
-std::expected<void, std::string> writeCsvSnapshot(std::filesystem::path const& path, Simulation const& simulation,
+std::expected<void, std::string> write_csv_snapshot(std::filesystem::path const& path, Simulation const& simulation,
     CsvOptions options = {});
 
 } // namespace rgui

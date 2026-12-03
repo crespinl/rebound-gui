@@ -48,57 +48,57 @@ public:
     void frame();
 
     // Call after the frame was rendered, before swapping buffers (screenshots / video frames).
-    void afterRender(int framebufferWidth, int framebufferHeight, float framebufferScaleX, float framebufferScaleY);
+    void after_render(int framebuffer_width, int framebuffer_height, float framebuffer_scale_x, float framebuffer_scale_y);
 
-    bool wantsToQuit() const { return quitRequested_; }
+    bool wants_to_quit() const { return m_quit_requested; }
     // Quit, after asking what to do with unsaved changes.
-    void requestQuit();
+    void request_quit();
 
     // Open a project (.rgproj) or a REBOUND binary file / Simulationarchive.
-    bool openFile(std::filesystem::path const& path);
+    bool open_file(std::filesystem::path const& path);
     // Save everything (setup, exact simulation state, view...) to a project file.
-    bool saveProjectTo(std::filesystem::path const& path);
+    bool save_project_to(std::filesystem::path const& path);
     // e.g. "orbits.rgproj* - REBOUND GUI"
-    std::string windowTitle() const;
+    std::string window_title() const;
 
     // Used by the command line options.
-    bool loadPreset(std::size_t index);
-    void setRunning(bool running) { running_ = running && simulation_.has_value(); }
+    bool load_preset(std::size_t index);
+    void set_running(bool running) { m_running = running && m_simulation.has_value(); }
     // Simulated time per second; 0 means as fast as possible.
-    void setSpeed(double speed)
+    void set_speed(double speed)
     {
-        maxSpeed_ = speed <= 0.0;
+        m_max_speed = speed <= 0.0;
         if (speed > 0.0)
-            speed_ = speed;
+            m_speed = speed;
     }
-    void setViewSettings(ViewSettings const& settings) { viewport_.settings = settings; }
-    ViewSettings const& viewSettings() const { return viewport_.settings; }
+    void set_view_settings(ViewSettings const& settings) { m_viewport.settings = settings; }
+    ViewSettings const& view_settings() const { return m_viewport.settings; }
 
 private:
     // Simulation life cycle
-    void rebuildSimulation();
-    void loadSetup(SimulationSetup setup);
+    void rebuild_simulation();
+    void load_setup(SimulationSetup setup);
     // Replace the current simulation by one that was loaded from a file.
-    void adoptSimulation(Simulation simulation, SimulationSetup setup, SimulationSetup appliedSetup);
-    void stopRecordings();
+    void adopt_simulation(Simulation simulation, SimulationSetup setup, SimulationSetup applied_setup);
+    void stop_recordings();
     void advance();
-    void sampleDiagnostics(bool force = false);
-    void checkTimestep();
-    void resetDiagnostics();
-    void collectMessages();
+    void sample_diagnostics(bool force = false);
+    void check_timestep();
+    void reset_diagnostics();
+    void collect_messages();
     void log(LogMessage::Level level, std::string text);
 
     // Project files
-    bool openProject(std::filesystem::path const& path);
-    bool openReboundFile(std::filesystem::path const& path);
-    void openDialog();
-    bool saveProject();   // to the current path, or ask for one
-    bool saveProjectAs(); // always ask
+    bool open_project(std::filesystem::path const& path);
+    bool open_rebound_file(std::filesystem::path const& path);
+    void open_dialog();
+    bool save_project();   // to the current path, or ask for one
+    bool save_project_as(); // always ask
     // State of the interface stored in project files (view, playback, export settings...).
-    nlohmann::json saveGuiState() const;
-    void loadGuiState(nlohmann::json const& state);
-    void markSaved();
-    bool hasUnsavedChanges() const;
+    nlohmann::json save_gui_state() const;
+    void load_gui_state(nlohmann::json const& state);
+    void mark_saved();
+    bool has_unsaved_changes() const;
     // Ask about unsaved changes before `action` (runs it directly if there are none).
     enum class PendingAction
     {
@@ -107,10 +107,10 @@ private:
         Open,
         NewFromPreset,
     };
-    void runAfterSaveCheck(PendingAction action, std::size_t presetIndex = 0);
-    void runPendingAction();
-    void drawUnsavedChangesPopup();
-    void drawPathPopup(); // asks for a project path when native dialogs are not available
+    void run_after_save_check(PendingAction action, std::size_t preset_index = 0);
+    void run_pending_action();
+    void draw_unsaved_changes_popup();
+    void draw_path_popup(); // asks for a project path when native dialogs are not available
     // "..." button next to a path field. Returns true if the path was changed.
     enum class BrowseMode
     {
@@ -118,101 +118,101 @@ private:
         Save,
         Folder,
     };
-    bool browseButton(char const* id, std::string& path, BrowseMode mode, char const* filterName = nullptr,
-        char const* filterSpec = nullptr);
+    bool browse_button(char const* id, std::string& path, BrowseMode mode, char const* filter_name = nullptr,
+        char const* filter_spec = nullptr);
 
     // UI
-    void drawDockSpace();
-    void drawMenuBar();
-    void drawControlPanel();
-    void drawViewSettings();
-    void drawParticlesPanel();
-    void drawDiagnosticsPanel();
-    void drawExportPanel();
-    void drawCodeWindow();
-    void drawLogWindow();
-    void drawAboutWindow();
+    void draw_dock_space();
+    void draw_menu_bar();
+    void draw_control_panel();
+    void draw_view_settings();
+    void draw_particles_panel();
+    void draw_diagnostics_panel();
+    void draw_export_panel();
+    void draw_code_window();
+    void draw_log_window();
+    void draw_about_window();
 
-    std::string_view lengthUnit() const;
-    std::string_view timeUnit() const;
+    std::string_view length_unit() const;
+    std::string_view time_unit() const;
 
     // State
-    SimulationSetup setup_;        // being edited
-    SimulationSetup appliedSetup_; // the running simulation was built from this
-    std::optional<Simulation> simulation_;
-    std::string buildError_;
-    SetupPanelState setupPanel_;
-    Viewport viewport_;
+    SimulationSetup m_setup;        // being edited
+    SimulationSetup m_applied_setup; // the running simulation was built from this
+    std::optional<Simulation> m_simulation;
+    std::string m_build_error;
+    SetupPanelState m_setup_panel;
+    Viewport m_viewport;
 
-    bool running_ = false;
-    double speed_ = 1.0; // simulated time per real second
-    bool maxSpeed_ = false;
-    bool stopAtEnabled_ = false;
-    double stopAt_ = 100.0;
-    double measuredSpeed_ = 0.0;
-    std::optional<double> pendingFrameTarget_; // used while recording a video
-    std::optional<double> playbackClock_;      // simulated time the display should have reached
+    bool m_running = false;
+    double m_speed = 1.0; // simulated time per real second
+    bool m_max_speed = false;
+    bool m_stop_at_enabled = false;
+    double m_stop_at = 100.0;
+    double m_measured_speed = 0.0;
+    std::optional<double> m_pending_frame_target; // used while recording a video
+    std::optional<double> m_playback_clock;      // simulated time the display should have reached
 
     struct DiagnosticSample
     {
         float time;
-        float log10EnergyError;
-        float log10AngularMomentumError;
+        float log10_energy_error;
+        float log10_angular_momentum_error;
     };
-    std::vector<DiagnosticSample> diagnostics_;
-    std::chrono::steady_clock::time_point lastSample_ {};
-    double currentEnergyError_ = 0.0;
-    double currentAngularMomentumError_ = 0.0;
-    std::optional<double> logDtAverage_; // running average of log(timestep)
-    bool timestepWarned_ = false;
+    std::vector<DiagnosticSample> m_diagnostics;
+    std::chrono::steady_clock::time_point m_last_sample {};
+    double m_current_energy_error = 0.0;
+    double m_current_angular_momentum_error = 0.0;
+    std::optional<double> m_log_dt_average; // running average of log(timestep)
+    bool m_timestep_warned = false;
 
-    std::deque<LogMessage> log_;
-    bool scrollLogToBottom_ = false;
+    std::deque<LogMessage> m_log;
+    bool m_scroll_log_to_bottom = false;
 
     // Export state
-    std::string binaryPath_ = "simulation.bin";
-    std::string archivePath_ = "archive.bin";
-    double archiveInterval_ = 1.0;
-    std::string csvPath_ = "simulation.csv";
-    double csvInterval_ = 1.0;
-    bool csvOrbitalElements_ = true;
-    CsvRecorder csv_;
-    std::string framesDirectory_ = "frames";
-    double simTimePerFrame_ = 0.01;
-    std::string screenshotPath_ = "screenshot.png";
-    FrameRecorder frames_;
+    std::string m_binary_path = "simulation.bin";
+    std::string m_archive_path = "archive.bin";
+    double m_archive_interval = 1.0;
+    std::string m_csv_path = "simulation.csv";
+    double m_csv_interval = 1.0;
+    bool m_csv_orbital_elements = true;
+    CsvRecorder m_csv;
+    std::string m_frames_directory = "frames";
+    double m_sim_time_per_frame = 0.01;
+    std::string m_screenshot_path = "screenshot.png";
+    FrameRecorder m_frames;
 
-    bool codeWindowOpen_ = false;
-    int codeLanguage_ = 0; // 0 = Python, 1 = C
-    int codeSource_ = 0;   // 0 = initial conditions, 1 = current state
-    double codeIntegrateUntil_ = 100.0;
-    std::string code_;
-    std::string codePath_;
+    bool m_code_window_open = false;
+    int m_code_language = 0; // 0 = Python, 1 = C
+    int m_code_source = 0;   // 0 = initial conditions, 1 = current state
+    double m_code_integrate_until = 100.0;
+    std::string m_code;
+    std::string m_code_path;
 
     // Project file
-    std::optional<std::filesystem::path> projectPath_;
+    std::optional<std::filesystem::path> m_project_path;
     struct SavedState
     {
         SimulationSetup setup;
-        SimulationSetup appliedSetup;
+        SimulationSetup applied_setup;
         std::uint64_t steps = 0;
         double time = 0.0;
         std::size_t particles = 0;
     };
-    SavedState saved_;
-    PendingAction pendingAction_ = PendingAction::None;
-    std::size_t pendingPreset_ = 0;
-    bool openUnsavedPopup_ = false;
-    std::string typedProjectPath_; // used when native dialogs are not available
-    bool openPathPopup_ = false;
-    bool pathPopupSaves_ = false;
+    SavedState m_saved;
+    PendingAction m_pending_action = PendingAction::None;
+    std::size_t m_pending_preset = 0;
+    bool m_open_unsaved_popup = false;
+    std::string m_typed_project_path; // used when native dialogs are not available
+    bool m_open_path_popup = false;
+    bool m_path_popup_saves = false;
 
-    bool showLog_ = true;
-    bool showAbout_ = false;
-    bool showImGuiDemo_ = false;
-    bool resetLayout_ = false;
-    int focusDefaultTabs_ = 0; // frames before selecting the default tabs of a new layout
-    bool quitRequested_ = false;
+    bool m_show_log = true;
+    bool m_show_about = false;
+    bool m_show_im_gui_demo = false;
+    bool m_reset_layout = false;
+    int m_focus_default_tabs = 0; // frames before selecting the default tabs of a new layout
+    bool m_quit_requested = false;
 };
 
 } // namespace rgui

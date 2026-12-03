@@ -37,37 +37,37 @@ struct PixelRect
 };
 
 // Read a rectangle of the back buffer and save it as a PNG file.
-std::optional<std::string> writePng(std::filesystem::path const& path, PixelRect rect, int framebufferHeight);
+std::optional<std::string> write_png(std::filesystem::path const& path, PixelRect rect, int framebuffer_height);
 
 // Saves the viewport as PNG images: single screenshots, or one image per
 // rendered frame to make a video (e.g. with ffmpeg).
 class FrameRecorder
 {
 public:
-    std::expected<void, std::string> start(std::filesystem::path const& directory, double simTimePerFrame);
+    std::expected<void, std::string> start(std::filesystem::path const& directory, double sim_time_per_frame);
     void stop();
-    bool isRecording() const { return recording_; }
-    double simTimePerFrame() const { return simTimePerFrame_; }
-    std::size_t framesWritten() const { return frames_; }
-    std::filesystem::path const& directory() const { return directory_; }
-    std::string ffmpegCommand(int fps = 30) const;
+    bool is_recording() const { return m_recording; }
+    double sim_time_per_frame() const { return m_sim_time_per_frame; }
+    std::size_t frames_written() const { return m_frames; }
+    std::filesystem::path const& directory() const { return m_directory; }
+    std::string ffmpeg_command(int fps = 30) const;
 
-    void requestScreenshot(std::filesystem::path path) { screenshot_ = std::move(path); }
+    void request_screenshot(std::filesystem::path path) { m_screenshot = std::move(path); }
 
     // Mark that the current frame shows the state that should be recorded.
-    void markFrameReady() { frameReady_ = true; }
+    void mark_frame_ready() { m_frame_ready = true; }
 
     // Call after rendering, before swapping buffers. Reads pixels from the
     // back buffer. Returns an error message if writing failed.
-    std::optional<std::string> capture(PixelRect const& rect, int framebufferHeight);
+    std::optional<std::string> capture(PixelRect const& rect, int framebuffer_height);
 
 private:
-    bool recording_ = false;
-    bool frameReady_ = false;
-    double simTimePerFrame_ = 0.0;
-    std::size_t frames_ = 0;
-    std::filesystem::path directory_;
-    std::optional<std::filesystem::path> screenshot_;
+    bool m_recording = false;
+    bool m_frame_ready = false;
+    double m_sim_time_per_frame = 0.0;
+    std::size_t m_frames = 0;
+    std::filesystem::path m_directory;
+    std::optional<std::filesystem::path> m_screenshot;
 };
 
 } // namespace rgui

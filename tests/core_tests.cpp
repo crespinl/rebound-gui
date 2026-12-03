@@ -58,12 +58,12 @@ bool near(double a, double b, double tolerance)
 using namespace rgui;
 using namespace std::chrono_literals;
 
-std::filesystem::path tempPath(std::string_view name)
+std::filesystem::path temp_path(std::string_view name)
 {
     return std::filesystem::temp_directory_path() / std::format("rebound_gui_test_{}", name);
 }
 
-void allPresetsBuild()
+void all_presets_build()
 {
     for (auto const& preset : presets())
     {
@@ -75,12 +75,12 @@ void allPresetsBuild()
         {
             check(sim->size() == setup.bodies.size(), "particle count matches");
             sim->step(10);
-            check(!sim->hasStopped(), std::format("preset '{}' integrates", preset.name));
+            check(!sim->has_stopped(), std::format("preset '{}' integrates", preset.name));
         }
     }
 }
 
-void orbitalElementsRoundTrip()
+void orbital_elements_round_trip()
 {
     SimulationSetup setup;
     BodySpec star;
@@ -92,13 +92,13 @@ void orbitalElementsRoundTrip()
     planet.a = 1.3;
     planet.e = 0.2;
     planet.inc = 0.1;
-    planet.Omega = 0.5;
+    planet.big_omega = 0.5;
     planet.omega = 1.0;
     planet.anomaly = 2.0;
-    planet.anomalyType = AnomalyType::Mean;
+    planet.anomaly_type = AnomalyType::Mean;
     planet.primary = 0;
     setup.bodies.push_back(planet);
-    setup.moveToCom = false;
+    setup.move_to_com = false;
 
     auto sim = Simulation::create(setup);
     check(sim.has_value(), "two body simulation builds");
@@ -112,7 +112,7 @@ void orbitalElementsRoundTrip()
     check(near(orbit.M, 2.0, 1e-10), "mean anomaly round trip");
 }
 
-void figureEightConservesEnergy()
+void figure_eight_conserves_energy()
 {
     auto const& preset = presets()[2];
     auto sim = Simulation::create(preset.make());
@@ -121,15 +121,15 @@ void figureEightConservesEnergy()
         return;
     auto const start = sim->particles()[0];
     constexpr double period = 6.32591398;
-    auto const result = sim->advanceTo(period, 10s, { .exact = true });
-    check(result.reachedTarget, "figure-eight reaches one period");
+    auto const result = sim->advance_to(period, 10s, { .exact = true });
+    check(result.reached_target, "figure-eight reaches one period");
     check(near(sim->time(), period, 1e-12), std::format("exact finish time ({})", sim->time()));
-    check(sim->relativeEnergyError() < 1e-12, std::format("energy conserved ({:.2e})", sim->relativeEnergyError()));
+    check(sim->relative_energy_error() < 1e-12, std::format("energy conserved ({:.2e})", sim->relative_energy_error()));
     auto const end = sim->particles()[0];
     check(near(start.x, end.x, 1e-5) && near(start.y, end.y, 1e-5), "orbit is periodic");
 }
 
-void validationCatchesErrors()
+void validation_catches_errors()
 {
     SimulationSetup setup;
     BodySpec body;
@@ -148,20 +148,20 @@ void validationCatchesErrors()
     check(!setup.validate().empty(), "hyperbolic orbit with a > 0 is rejected");
 }
 
-void activeParticles()
+void active_particles()
 {
     auto const setup = presets()[5].make(); // asteroid belt
-    check(setup.activeParticleCount() == 2u, "asteroid belt has two active particles");
+    check(setup.active_particle_count() == 2u, "asteroid belt has two active particles");
     auto sim = Simulation::create(setup);
     check(sim && sim->raw().N_active == 2, "N_active is set");
 }
 
-void codeExport()
+void code_export()
 {
     auto setup = presets()[0].make();
-    setup.integrator.whfastCorrector = 11;
-    auto const python = exportPython(setup);
-    auto const c = exportC(setup);
+    setup.integrator.whfast_corrector = 11;
+    auto const python = export_python(setup);
+    auto const c = export_c(setup);
     auto count = [](std::string const& text, std::string_view needle) {
         std::size_t n = 0;
         for (auto pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1))
@@ -174,37 +174,37 @@ void codeExport()
     check(c.find("whfast->corrector = 11;") != std::string::npos, "C sets corrector");
 }
 
-void saveAndLoad()
+void save_and_load()
 {
-    auto const path = tempPath("snapshot.bin");
+    auto const path = temp_path("snapshot.bin");
     auto setup = presets()[0].make();
-    setup.integrator.whfastCorrector = 11;
+    setup.integrator.whfast_corrector = 11;
     auto sim = Simulation::create(setup);
     check(sim.has_value(), "solar system builds");
     if (!sim)
         return;
-    sim->advanceTo(1.0, 10s);
-    auto saved = sim->saveSnapshot(path, true);
+    sim->advance_to(1.0, 10s);
+    auto saved = sim->save_snapshot(path, true);
     check(saved.has_value(), "snapshot saved");
 
-    auto loaded = Simulation::loadFromFile(path);
+    auto loaded = Simulation::load_from_file(path);
     check(loaded.has_value(), std::format("snapshot loads: {}", loaded ? "" : loaded.error()));
     if (loaded)
     {
         auto& other = loaded->simulation;
         check(other.size() == sim->size(), "same particle count");
-        check(other.nameOf(3) == "Earth", "names are preserved");
+        check(other.name_of(3) == "Earth", "names are preserved");
         check(other.particles()[3].x == sim->particles()[3].x, "positions are bit-identical");
         check(loaded->setup.integrator.type == IntegratorType::WHFast, "integrator is restored");
-        check(loaded->setup.integrator.whfastCorrector == 11, "integrator options are restored");
+        check(loaded->setup.integrator.whfast_corrector == 11, "integrator options are restored");
         check(loaded->setup.units == UnitSystem::AuYearMsun, "unit system is recognised");
     }
     std::filesystem::remove(path);
 }
 
-void csvRecording()
+void csv_recording()
 {
-    auto const path = tempPath("output.csv");
+    auto const path = temp_path("output.csv");
     auto sim = Simulation::create(presets()[3].make());
     if (!sim)
         return;
@@ -212,13 +212,13 @@ void csvRecording()
     check(recorder.open(path, 1.0, 0.0).has_value(), "csv opens");
     while (sim->time() < 10.0)
     {
-        auto const next = *recorder.nextOutputTime();
-        sim->advanceTo(next, 10s, { .exact = true });
-        recorder.recordIfDue(*sim);
+        auto const next = *recorder.next_output_time();
+        sim->advance_to(next, 10s, { .exact = true });
+        recorder.record_if_due(*sim);
     }
     recorder.close();
     // Outputs at t = 0, 1, ..., 10
-    check(recorder.blocksWritten() == 11, std::format("11 output blocks written ({})", recorder.blocksWritten()));
+    check(recorder.blocks_written() == 11, std::format("11 output blocks written ({})", recorder.blocks_written()));
 
     std::ifstream in(path);
     std::string line;
@@ -231,7 +231,7 @@ void csvRecording()
 
 } // namespace
 
-void base64RoundTrip()
+void base64_round_trip()
 {
     std::string binary;
     for (int i = 0; i < 1000; ++i)
@@ -239,15 +239,15 @@ void base64RoundTrip()
     for (std::size_t length : { 0, 1, 2, 3, 4, 5, 999, 1000 })
     {
         auto const data = binary.substr(0, length);
-        auto const decoded = base64Decode(base64Encode(data));
+        auto const decoded = base64_decode(base64_encode(data));
         check(decoded && *decoded == data, std::format("base64 round trip, {} bytes", length));
     }
-    check(base64Encode("foob") == "Zm9vYg==", "base64 reference value");
-    check(!base64Decode("Zm9v!"), "invalid character rejected");
-    check(!base64Decode("Zm9vYg==Zm9v"), "data after padding rejected");
+    check(base64_encode("foob") == "Zm9vYg==", "base64 reference value");
+    check(!base64_decode("Zm9v!"), "invalid character rejected");
+    check(!base64_decode("Zm9vYg==Zm9v"), "data after padding rejected");
 }
 
-void setupJsonRoundTrip()
+void setup_json_round_trip()
 {
     for (auto const& preset : presets())
     {
@@ -256,10 +256,10 @@ void setupJsonRoundTrip()
         {
             // Exercise every field, including the ones presets leave at their default.
             setup.bodies.front().primary = 0;
-            setup.bodies.back().anomalyType = AnomalyType::Mean;
+            setup.bodies.back().anomaly_type = AnomalyType::Mean;
         }
-        setup.integrator.ias15AdaptiveMode = Ias15AdaptiveMode::Aarseth85;
-        setup.collisionResolution = CollisionResolution::HardSphere;
+        setup.integrator.ias15_adaptive_mode = Ias15AdaptiveMode::Aarseth85;
+        setup.collision_resolution = CollisionResolution::HardSphere;
         nlohmann::json const j = setup;
         // Through text, as in a file.
         auto const back = nlohmann::json::parse(j.dump()).get<SimulationSetup>();
@@ -272,7 +272,7 @@ void setupJsonRoundTrip()
         "missing keys keep their defaults");
 }
 
-bool sameParticles(Simulation const& a, Simulation const& b)
+bool same_particles(Simulation const& a, Simulation const& b)
 {
     if (a.size() != b.size() || a.time() != b.time())
         return false;
@@ -290,9 +290,9 @@ bool sameParticles(Simulation const& a, Simulation const& b)
 
 // Saving a project and loading it again must give a simulation that continues
 // bit for bit like the original one, for every integrator used by the presets.
-void projectRoundTrip()
+void project_round_trip()
 {
-    auto const path = tempPath("project.rgproj");
+    auto const path = temp_path("project.rgproj");
     for (auto const& preset : presets())
     {
         auto const setup = preset.make();
@@ -303,80 +303,80 @@ void projectRoundTrip()
         if (!original)
             continue;
         original->step(50);
-        original->setColor(0, { 0.25f, 0.5f, 0.75f });
+        original->set_color(0, { 0.25f, 0.5f, 0.75f });
 
         Project project;
         project.setup = setup;
         project.setup.title = "edited setup";
-        project.appliedSetup = setup;
+        project.applied_setup = setup;
         project.capture(*original);
         project.gui = { { "anything", 42 } };
-        auto const saved = saveProject(path, project);
+        auto const saved = save_project(path, project);
         check(saved.has_value(), "project saved");
 
         std::vector<std::string> notes;
-        auto const loaded = loadProject(path, notes);
+        auto const loaded = load_project(path, notes);
         check(loaded.has_value(), std::format("project loaded: {}", preset.name));
         if (!loaded)
             continue;
         check(notes.empty(), std::format("no warnings: {}", preset.name));
-        check(loaded->setup == project.setup && loaded->appliedSetup == project.appliedSetup, "setups restored");
+        check(loaded->setup == project.setup && loaded->applied_setup == project.applied_setup, "setups restored");
         check(loaded->gui == project.gui, "gui state restored");
         auto copy = loaded->restore(notes);
         check(copy.has_value(), std::format("simulation restored: {}", preset.name));
         if (!copy)
             continue;
-        check(sameParticles(*original, *copy), std::format("same state: {}", preset.name));
-        check(copy->colorOf(0) == Color { 0.25f, 0.5f, 0.75f }, "colors restored");
-        check(copy->initialEnergy() == original->initialEnergy(), "energy reference restored");
-        check(copy->relativeEnergyError() == original->relativeEnergyError(), "same energy error");
+        check(same_particles(*original, *copy), std::format("same state: {}", preset.name));
+        check(copy->color_of(0) == Color { 0.25f, 0.5f, 0.75f }, "colors restored");
+        check(copy->initial_energy() == original->initial_energy(), "energy reference restored");
+        check(copy->relative_energy_error() == original->relative_energy_error(), "same energy error");
         check(copy->raw().collision_resolve == original->raw().collision_resolve, "collision resolution restored");
         check(copy->raw().N_active == original->raw().N_active, "active particles restored");
 
         original->step(200);
         copy->step(200);
-        check(sameParticles(*original, *copy), std::format("integration continues bit for bit: {}", preset.name));
+        check(same_particles(*original, *copy), std::format("integration continues bit for bit: {}", preset.name));
     }
     std::filesystem::remove(path);
 }
 
-void invalidProjects()
+void invalid_projects()
 {
     std::vector<std::string> notes;
-    check(!projectFromJson(nlohmann::json::parse(R"({"hello": 1})"), notes), "foreign JSON rejected");
+    check(!project_from_json(nlohmann::json::parse(R"({"hello": 1})"), notes), "foreign JSON rejected");
     auto const bad = nlohmann::json::parse(
         R"({"format": "rebound-gui project", "version": 1, "state": {"rebound": "not base64 !"}})");
-    check(!projectFromJson(bad, notes), "invalid state rejected");
-    auto const badEnum = nlohmann::json::parse(
+    check(!project_from_json(bad, notes), "invalid state rejected");
+    auto const bad_enum = nlohmann::json::parse(
         R"({"format": "rebound-gui project", "version": 1, "setup": {"integrator": {"type": "rk4"}}})");
-    auto const result = projectFromJson(badEnum, notes);
+    auto const result = project_from_json(bad_enum, notes);
     check(!result && result.error().find("rk4") != std::string::npos, "unknown integrator reported");
-    auto const path = tempPath("not-json.rgproj");
+    auto const path = temp_path("not-json.rgproj");
     std::ofstream(path) << "REBOUND Binary File";
-    check(!loadProject(path, notes), "non JSON file rejected");
+    check(!load_project(path, notes), "non JSON file rejected");
     std::filesystem::remove(path);
 
     // A newer format still loads, with a warning.
     notes.clear();
     auto const newer = nlohmann::json::parse(R"({"format": "rebound-gui project", "version": 99})");
-    check(projectFromJson(newer, notes).has_value() && notes.size() == 1, "newer format loads with a warning");
+    check(project_from_json(newer, notes).has_value() && notes.size() == 1, "newer format loads with a warning");
 }
 
 int main()
 {
     std::vector<std::pair<std::string_view, std::function<void()>>> const tests {
-        { "all presets build", allPresetsBuild },
-        { "orbital elements round trip", orbitalElementsRoundTrip },
-        { "figure-eight conserves energy", figureEightConservesEnergy },
-        { "validation catches errors", validationCatchesErrors },
-        { "active particles", activeParticles },
-        { "code export", codeExport },
-        { "save and load", saveAndLoad },
-        { "csv recording", csvRecording },
-        { "base64", base64RoundTrip },
-        { "setup JSON round trip", setupJsonRoundTrip },
-        { "project round trip", projectRoundTrip },
-        { "invalid projects", invalidProjects },
+        { "all presets build", all_presets_build },
+        { "orbital elements round trip", orbital_elements_round_trip },
+        { "figure-eight conserves energy", figure_eight_conserves_energy },
+        { "validation catches errors", validation_catches_errors },
+        { "active particles", active_particles },
+        { "code export", code_export },
+        { "save and load", save_and_load },
+        { "csv recording", csv_recording },
+        { "base64", base64_round_trip },
+        { "setup JSON round trip", setup_json_round_trip },
+        { "project round trip", project_round_trip },
+        { "invalid projects", invalid_projects },
     };
     for (auto const& [name, test] : tests)
     {
