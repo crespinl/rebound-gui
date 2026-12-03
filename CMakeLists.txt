@@ -34,6 +34,11 @@ endif()
 
 option(REBOUND_GUI_BUILD_TESTS "Build the rebound-gui unit tests" ON)
 
+# Interface font, embedded in the executable at build time (see fonts/README.md).
+# Relative paths are resolved from the source directory.
+set(REBOUND_GUI_FONT "fonts/Inter.ttf" CACHE FILEPATH "TTF font used by the interface")
+set(REBOUND_GUI_FONT_SIZE "16" CACHE STRING "Interface font size in pixels (before DPI scaling)")
+
 include(cmake/Dependencies.cmake)
 
 # ---------------------------------------------------------------------------
@@ -59,6 +64,29 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Embedded interface font: the TTF file is compressed into a C array by
+# binary_to_compressed_c (from Dear ImGui) every time it changes.
+# ---------------------------------------------------------------------------
+add_executable(binary_to_compressed_c fonts/binary_to_compressed_c.cpp)
+
+cmake_path(ABSOLUTE_PATH REBOUND_GUI_FONT BASE_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    OUTPUT_VARIABLE rebound_gui_font_path)
+set(rebound_gui_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(rebound_gui_font_inl "${rebound_gui_generated_dir}/InterfaceFont.inl")
+add_custom_command(
+    OUTPUT "${rebound_gui_font_inl}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${rebound_gui_generated_dir}"
+    COMMAND ${CMAKE_COMMAND}
+        -DTOOL=$<TARGET_FILE:binary_to_compressed_c>
+        -DINPUT=${rebound_gui_font_path}
+        -DSYMBOL=interface_font
+        -DOUTPUT=${rebound_gui_font_inl}
+        -P "${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake"
+    DEPENDS binary_to_compressed_c "${rebound_gui_font_path}" "${CMAKE_SOURCE_DIR}/cmake/EmbedFont.cmake"
+    COMMENT "Embedding interface font ${REBOUND_GUI_FONT}"
+    VERBATIM)
+
+# ---------------------------------------------------------------------------
 # GUI application
 # ---------------------------------------------------------------------------
 add_executable(rebound-gui
@@ -69,7 +97,11 @@ add_executable(rebound-gui
     src/gui/SetupPanel.cpp
     src/gui/FrameRecorder.cpp
     src/gui/FileDialog.cpp
-    src/gui/ProjectGui.cpp)
+    src/gui/Fonts.cpp
+    src/gui/ProjectGui.cpp
+    "${rebound_gui_font_inl}")
+target_include_directories(rebound-gui PRIVATE "${rebound_gui_generated_dir}")
+target_compile_definitions(rebound-gui PRIVATE REBOUND_GUI_FONT_SIZE=${REBOUND_GUI_FONT_SIZE})
 target_link_libraries(rebound-gui PRIVATE rebound_gui_core imgui glm::glm stb)
 if(REBOUND_GUI_HAS_NFD)
     target_link_libraries(rebound-gui PRIVATE nfd)

@@ -19,6 +19,7 @@
 #include "core/Presets.hpp"
 #include "gui/Application.hpp"
 #include "gui/FileDialog.hpp"
+#include "gui/Fonts.hpp"
 #include "gui/FrameRecorder.hpp"
 
 #include <GLFW/glfw3.h>
@@ -197,6 +198,7 @@ int run(int argc, char** argv)
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    rgui::fonts::load_interface_font(io);
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
     style.ScaleAllSizes(content_scale);
