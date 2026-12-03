@@ -355,10 +355,10 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         line("    double E0 = reb_simulation_energy(r);");
         line("    reb_simulation_integrate(r, {});", num(options.integrate_until));
         line("    double dE = E0 != 0. ? fabs((reb_simulation_energy(r) - E0) / E0) : fabs(reb_simulation_energy(r) - E0);");
-        line("    printf(\"t = %g, N = %zu, relative energy error = %.3e\\n\", r->t, r->N, dE);");
+        line(R"(    printf("t = %g, N = %zu, relative energy error = %.3e\n", r->t, r->N, dE);)");
         line("    for (size_t i = 0; i < r->N; i++) {{");
         line("        struct reb_particle p = r->particles[i];");
-        line("        printf(\"%s %.16g %.16g %.16g\\n\", p.name ? p.name : \"\", p.x, p.y, p.z);");
+        line(R"(        printf("%s %.16g %.16g %.16g\n", p.name ? p.name : "", p.x, p.y, p.z);)");
         line("    }}");
     }
     line("    reb_simulation_free(r);");

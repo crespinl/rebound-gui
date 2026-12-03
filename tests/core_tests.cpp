@@ -25,9 +25,12 @@
 #include "core/Project.hpp"
 #include "core/Simulation.hpp"
 
+#include <array>
+#include <bit>
 #include <chrono>
+#include <cstdint>
 #include <cmath>
-#include <cstring>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -212,7 +215,11 @@ void csv_recording()
     check(recorder.open(path, 1.0, 0.0).has_value(), "csv opens");
     while (sim->time() < 10.0)
     {
-        auto const next = *recorder.next_output_time();
+        auto const next_time = recorder.next_output_time();
+        check(next_time.has_value(), "csv has a next output time");
+        if (!next_time)
+            break;
+        auto const next = *next_time;
         sim->advance_to(next, 10s, { .exact = true });
         recorder.record_if_due(*sim);
     }
@@ -280,9 +287,12 @@ bool same_particles(Simulation const& a, Simulation const& b)
     {
         auto const& p = a.particles()[i];
         auto const& q = b.particles()[i];
-        double const pv[] { p.x, p.y, p.z, p.vx, p.vy, p.vz, p.m, p.r };
-        double const qv[] { q.x, q.y, q.z, q.vx, q.vy, q.vz, q.m, q.r };
-        if (std::memcmp(pv, qv, sizeof pv) != 0)
+        // Bitwise comparison on purpose: -0.0 != 0.0 and NaN == NaN here.
+        auto const bits = [](reb_particle const& x) {
+            return std::bit_cast<std::array<std::uint64_t, 8>>(
+                std::array { x.x, x.y, x.z, x.vx, x.vy, x.vz, x.m, x.r });
+        };
+        if (bits(p) != bits(q))
             return false;
     }
     return true;
@@ -362,7 +372,7 @@ void invalid_projects()
     check(project_from_json(newer, notes).has_value() && notes.size() == 1, "newer format loads with a warning");
 }
 
-int main()
+int run_tests()
 {
     std::vector<std::pair<std::string_view, std::function<void()>>> const tests {
         { "all presets build", all_presets_build },
@@ -382,9 +392,35 @@ int main()
     {
         std::println("[ RUN  ] {}", name);
         int const before = failures;
-        test();
+        try
+        {
+            test();
+        }
+        catch (std::exception const& e)
+        {
+            std::println("    unexpected exception: {}", e.what());
+            ++failures;
+        }
+        catch (...)
+        {
+            std::println("    unexpected unknown exception");
+            ++failures;
+        }
         std::println("[ {} ] {}", failures == before ? " OK " : "FAIL", name);
     }
     std::println("{} failure(s)", failures);
     return failures == 0 ? 0 : 1;
+}
+
+int main()
+{
+    try
+    {
+        return run_tests();
+    }
+    catch (...)
+    {
+        std::fputs("unexpected exception outside of a test\n", stderr);
+    }
+    return 1;
 }

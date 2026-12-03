@@ -64,7 +64,7 @@ std::string u8(std::filesystem::path const& path)
 std::filesystem::path from_u8(char const* text)
 {
     std::u8string const u8text(reinterpret_cast<char8_t const*>(text));
-    return std::filesystem::path(u8text);
+    return { u8text };
 }
 
 // Directory to start in: the given one, the parent of the given file, or the

@@ -147,21 +147,22 @@ void Application::stop_recordings()
     m_playback_clock.reset();
 }
 
-void Application::adopt_simulation(Simulation simulation, SimulationSetup setup, SimulationSetup applied_setup)
+Simulation& Application::adopt_simulation(Simulation simulation, SimulationSetup setup, SimulationSetup applied_setup)
 {
     m_running = false;
     stop_recordings();
     m_setup = std::move(setup);
     m_applied_setup = std::move(applied_setup);
-    m_simulation = std::move(simulation);
+    auto& adopted = m_simulation.emplace(std::move(simulation));
     m_build_error.clear();
     m_setup_panel.selected_body.reset();
     m_viewport.selected.reset();
     m_viewport.set_frame_center(FrameCenter::CenterOfMass);
-    m_viewport.record_trails(*m_simulation);
-    m_viewport.frame_all(*m_simulation);
+    m_viewport.record_trails(adopted);
+    m_viewport.frame_all(adopted);
     reset_diagnostics();
     collect_messages();
+    return adopted;
 }
 
 void Application::advance()

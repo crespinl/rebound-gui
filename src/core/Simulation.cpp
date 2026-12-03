@@ -26,6 +26,7 @@
 #include <format>
 #include <ranges>
 #include <system_error>
+#include <utility>
 
 namespace rgui
 {
@@ -241,7 +242,7 @@ std::expected<reb_particle, std::string> make_particle(reb_simulation& sim, Body
     reb_particle primary {};
     if (body.primary == primary_jacobi)
         primary = reb_simulation_com(&sim);
-    else if (body.primary >= 0 && static_cast<std::size_t>(body.primary) < sim.N)
+    else if (body.primary >= 0 && std::cmp_less(body.primary, sim.N))
         primary = sim.particles[body.primary];
     else
         return std::unexpected("invalid primary index");

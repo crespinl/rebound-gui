@@ -146,7 +146,7 @@ bool Application::open_project(std::filesystem::path const& path)
         simulation = std::move(*built);
     }
 
-    adopt_simulation(std::move(*simulation), project->setup, project->applied_setup);
+    auto const& adopted = adopt_simulation(std::move(*simulation), project->setup, project->applied_setup);
     try
     {
         load_gui_state(project->gui);
@@ -160,7 +160,7 @@ bool Application::open_project(std::filesystem::path const& path)
 
     for (auto& note : notes)
         log(LogMessage::Level::Warning, std::move(note));
-    log(LogMessage::Level::Info, std::format("Opened project {} (t = {:.10g}, N = {})", to_utf8(path), m_simulation->time(), m_simulation->size()));
+    log(LogMessage::Level::Info, std::format("Opened project {} (t = {:.10g}, N = {})", to_utf8(path), adopted.time(), adopted.size()));
     return true;
 }
 
@@ -172,13 +172,15 @@ bool Application::open_rebound_file(std::filesystem::path const& path)
         log(LogMessage::Level::Error, loaded.error());
         return false;
     }
-    auto setup = loaded->setup;
-    adopt_simulation(std::move(loaded->simulation), setup, std::move(setup));
+    // Two distinct objects: the evaluation order of function arguments is unspecified.
+    auto applied_setup = loaded->setup;
+    auto const& adopted
+        = adopt_simulation(std::move(loaded->simulation), std::move(loaded->setup), std::move(applied_setup));
     m_project_path.reset(); // a new, untitled project
     mark_saved();
     for (auto& note : loaded->notes)
         log(LogMessage::Level::Warning, std::move(note));
-    log(LogMessage::Level::Info, std::format("Opened {} (t = {:.10g}, N = {})", to_utf8(path), m_simulation->time(), m_simulation->size()));
+    log(LogMessage::Level::Info, std::format("Opened {} (t = {:.10g}, N = {})", to_utf8(path), adopted.time(), adopted.size()));
     return true;
 }
 

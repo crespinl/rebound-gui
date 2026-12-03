@@ -45,7 +45,7 @@ struct LogMessage
         Warning,
         Error,
     };
-    Level level;
+    Level level = Level::Info;
     std::string text;
     int repeat = 1; // identical consecutive messages are merged
 };

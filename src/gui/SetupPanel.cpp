@@ -27,6 +27,7 @@
 #include <format>
 #include <numbers>
 #include <string>
+#include <utility>
 
 namespace rgui
 {
@@ -94,7 +95,7 @@ std::optional<std::size_t> draw_presets(SetupPanelState& state)
     ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Load").x - ImGui::GetStyle().FramePadding.x * 4.0f);
     if (ImGui::BeginCombo("##preset", list[state.preset_index].name.data()))
     {
-        for (int i = 0; i < static_cast<int>(list.size()); ++i)
+        for (int i = 0; std::cmp_less(i, list.size()); ++i)
         {
             if (ImGui::Selectable(list[i].name.data(), i == state.preset_index))
                 state.preset_index = i;
@@ -274,10 +275,10 @@ bool draw_body_editor(SimulationSetup& setup, std::size_t index)
         return std::format("#{} {}", primary, other.name);
     };
     bool const primary_valid = body.primary == primary_jacobi
-        || (body.primary >= 0 && static_cast<std::size_t>(body.primary) < index);
+        || (body.primary >= 0 && std::cmp_less(body.primary, index));
     if (ImGui::BeginCombo("Primary", primary_valid ? primary_label(body.primary).c_str() : "(invalid)"))
     {
-        for (int p = primary_jacobi; p < static_cast<int>(index); ++p)
+        for (int p = primary_jacobi; std::cmp_less(p, index); ++p)
         {
             if (ImGui::Selectable(primary_label(p).c_str(), p == body.primary))
             {
@@ -369,7 +370,7 @@ bool draw_bodies(SimulationSetup& setup, SetupPanelState& state)
 
     ImGuiTableFlags const flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_ScrollY
         | ImGuiTableFlags_Resizable;
-    float const height = ImGui::GetTextLineHeightWithSpacing() * std::clamp<float>(bodies.size() + 1.5f, 3.0f, 10.0f);
+    float const height = ImGui::GetTextLineHeightWithSpacing() * std::clamp(static_cast<float>(bodies.size()) + 1.5f, 3.0f, 10.0f);
     if (ImGui::BeginTable("bodies", 4, flags, ImVec2(0, height)))
     {
         ImGui::TableSetupScrollFreeze(0, 1);

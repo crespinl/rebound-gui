@@ -27,7 +27,9 @@
 #include <imgui_impl_opengl3.h>
 
 #include <charconv>
+#include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -160,9 +162,7 @@ std::optional<Options> parse_options(std::span<char* const> args)
     return options;
 }
 
-} // namespace
-
-int main(int argc, char** argv)
+int run(int argc, char** argv)
 {
     auto const options = parse_options(std::span(argv, static_cast<std::size_t>(argc)));
     if (!options)
@@ -284,4 +284,26 @@ int main(int argc, char** argv)
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
     return EXIT_SUCCESS;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        return run(argc, argv);
+    }
+    // C stdio rather than std::println, which may throw itself.
+    catch (std::exception const& e)
+    {
+        std::fputs("Fatal error: ", stderr);
+        std::fputs(e.what(), stderr);
+        std::fputs("\n", stderr);
+    }
+    catch (...)
+    {
+        std::fputs("Fatal error: unknown exception\n", stderr);
+    }
+    return EXIT_FAILURE;
 }

@@ -79,7 +79,8 @@ private:
     void rebuild_simulation();
     void load_setup(SimulationSetup setup);
     // Replace the current simulation by one that was loaded from a file.
-    void adopt_simulation(Simulation simulation, SimulationSetup setup, SimulationSetup applied_setup);
+    // Returns the simulation now owned by the application.
+    Simulation& adopt_simulation(Simulation simulation, SimulationSetup setup, SimulationSetup applied_setup);
     void stop_recordings();
     void advance();
     void sample_diagnostics(bool force = false);

@@ -123,10 +123,10 @@ private:
 
     struct ScreenParticle
     {
-        std::size_t index;
+        std::size_t index = 0;
         ImVec2 position;
-        float radius;
-        double depth;
+        float radius = 0.0f;
+        double depth = 0.0;
     };
 
     Camera m_camera;
