@@ -59,6 +59,18 @@ float safe_log10(double value)
     return static_cast<float>(std::log10(std::max(value, 1e-17)));
 }
 
+// One log entry as shown and copied, e.g. "[warning] Timestep collapsed (x3)".
+std::string log_line(LogMessage const& entry)
+{
+    std::string_view const prefix = entry.level == LogMessage::Level::Error ? "[error] "
+        : entry.level == LogMessage::Level::Warning                       ? "[warning] "
+                                                                          : "";
+    std::string line = std::format("{}{}", prefix, entry.text);
+    if (entry.repeat > 1)
+        line += std::format(" (x{})", entry.repeat);
+    return line;
+}
+
 void text_wrapped_colored(ImVec4 const& color, std::string_view text)
 {
     ImGui::PushStyleColor(ImGuiCol_Text, color);
@@ -1162,25 +1174,48 @@ void Application::draw_log_window()
         ImGui::End();
         return;
     }
+    auto copy_all = [this] {
+        std::string all;
+        for (auto const& entry : m_log)
+            all += log_line(entry) + '\n';
+        ImGui::SetClipboardText(all.c_str());
+    };
     if (ImGui::Button("Clear"))
         m_log.clear();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_log.empty());
+    if (ImGui::Button("Copy all"))
+        copy_all();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("Select text with the mouse, Ctrl+C to copy.");
     ImGui::Separator();
     ImGui::BeginChild("log-scroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-    for (auto const& entry : m_log)
+    for (auto const [index, entry] : std::views::enumerate(m_log))
     {
-        auto const repeat = entry.repeat > 1 ? std::format(" (x{})", entry.repeat) : std::string();
-        switch (entry.level)
-        {
-        case LogMessage::Level::Error:
-            ImGui::TextColored(error_color, "[error] %s%s", entry.text.c_str(), repeat.c_str());
-            break;
-        case LogMessage::Level::Warning:
-            ImGui::TextColored(warning_color, "[warning] %s%s", entry.text.c_str(), repeat.c_str());
-            break;
-        case LogMessage::Level::Info:
-            ImGui::Text("%s%s", entry.text.c_str(), repeat.c_str());
-            break;
-        }
+        auto const line = log_line(entry);
+        bool const colored = entry.level != LogMessage::Level::Info;
+        if (colored)
+            ImGui::PushStyleColor(ImGuiCol_Text, entry.level == LogMessage::Level::Error ? error_color : warning_color);
+        ImGui::PushID(static_cast<int>(index));
+        widgets::selectable_text("##line", line);
+        ImGui::PopID();
+        if (colored)
+            ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            m_log_context_line = line;
+    }
+    if (ImGui::BeginPopupContextWindow("log-menu"))
+    {
+        if (ImGui::MenuItem("Copy line", nullptr, false, !m_log_context_line.empty()))
+            ImGui::SetClipboardText(m_log_context_line.c_str());
+        if (ImGui::MenuItem("Copy all", nullptr, false, !m_log.empty()))
+            copy_all();
+        ImGui::EndPopup();
+    }
+    else
+    {
+        m_log_context_line.clear();
     }
     if (m_scroll_log_to_bottom)
     {

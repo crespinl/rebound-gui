@@ -23,6 +23,7 @@
 #include <array>
 #include <numbers>
 #include <span>
+#include <string>
 #include <string_view>
 
 // Numeric inputs that show their unit to the right of the field, outside of the
@@ -60,5 +61,9 @@ bool input_double_units(char const* label, double& value, std::span<DisplayUnit 
 
 bool slider_double(char const* label, double& value, double min, double max, std::string_view unit,
     char const* format = "%.3g", ImGuiSliderFlags flags = ImGuiSliderFlags_None);
+
+// Looks like ImGui::Text (in the current text color), but the user can select
+// it with the mouse and copy it with Ctrl+C. `id` must be unique in the window.
+void selectable_text(char const* id, std::string const& text);
 
 } // namespace rgui::widgets

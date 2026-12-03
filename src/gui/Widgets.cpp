@@ -176,4 +176,33 @@ bool slider_double(char const* label, double& value, double min, double max, std
     });
 }
 
+void selectable_text(char const* id, std::string const& text)
+{
+    // A read-only InputText without frame: ImGui has no selectable text widget.
+    ImVec2 const size = ImGui::CalcTextSize(text.c_str());
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    for (auto const color : { ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive })
+        ImGui::PushStyleColor(color, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+
+    // ImGui never writes to a read-only buffer.
+    auto* buffer = const_cast<char*>(text.c_str());
+    auto const capacity = text.size() + 1;
+    // One extra pixel so that the text cursor stays visible at the end of the line.
+    ImVec2 const box(size.x + 1.0f, size.y);
+    if (text.contains('\n'))
+    {
+        ImGui::InputTextMultiline(id, buffer, capacity, ImVec2(box.x, box.y + 1.0f),
+            ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_NoHorizontalScroll);
+    }
+    else
+    {
+        ImGui::SetNextItemWidth(box.x);
+        ImGui::InputText(id, buffer, capacity, ImGuiInputTextFlags_ReadOnly);
+    }
+
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(2);
+}
+
 } // namespace rgui::widgets

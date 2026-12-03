@@ -169,6 +169,7 @@ private:
 
     std::deque<LogMessage> m_log;
     bool m_scroll_log_to_bottom = false;
+    std::string m_log_context_line; // the log entry right-clicked to open the context menu
 
     // Export state
     std::string m_binary_path = "simulation.bin";
