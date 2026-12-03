@@ -22,6 +22,7 @@
 #include "core/Presets.hpp"
 #include "core/Project.hpp"
 #include "gui/FileDialog.hpp"
+#include "gui/Widgets.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h> // DockBuilder API
@@ -56,13 +57,6 @@ ImVec4 const ok_color { 0.5f, 0.85f, 0.5f, 1.0f };
 float safe_log10(double value)
 {
     return static_cast<float>(std::log10(std::max(value, 1e-17)));
-}
-
-// InputDouble that also shows the unit, e.g. "1.5 yr".
-bool input_double_unit(char const* label, double& value, std::string_view unit)
-{
-    auto const format = unit.empty() ? std::string("%.8g") : std::format("%.8g {}", unit);
-    return ImGui::InputDouble(label, &value, 0.0, 0.0, format.c_str());
 }
 
 void text_wrapped_colored(ImVec4 const& color, std::string_view text)
@@ -629,9 +623,9 @@ void Application::draw_control_panel()
     ImGui::SeparatorText("Speed");
     {
         double const min_speed = 1e-6, max_speed_value = 1e9;
-        auto const format = std::format("%.3g {}/s", time_unit().empty() ? "units" : time_unit());
+        auto const speed_unit = std::format("{}/s", time_unit().empty() ? "units" : time_unit());
         ImGui::BeginDisabled(m_max_speed || m_frames.is_recording());
-        ImGui::SliderScalar("Speed", ImGuiDataType_Double, &m_speed, &min_speed, &max_speed_value, format.c_str(),
+        widgets::slider_double("Speed", m_speed, min_speed, max_speed_value, speed_unit, "%.3g",
             ImGuiSliderFlags_Logarithmic);
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Simulated time per real second (ctrl+click to type a value).");
@@ -641,7 +635,7 @@ void Application::draw_control_panel()
         ImGui::Checkbox("Stop at", &m_stop_at_enabled);
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_stop_at_enabled);
-        input_double_unit("##stopAt", m_stop_at, time_unit());
+        widgets::input_double("##stopAt", m_stop_at, time_unit());
         ImGui::EndDisabled();
     }
 
@@ -968,7 +962,7 @@ void Application::draw_export_panel()
             ImGui::SeparatorText("Simulationarchive (periodic snapshots)");
             ImGui::InputText("Archive file", &m_archive_path);
             browse_button("##browseArchive", m_archive_path, BrowseMode::Save, "Simulationarchive", "bin,sa");
-            input_double_unit("Interval##archive", m_archive_interval, time_unit());
+            widgets::input_double("Interval##archive", m_archive_interval, time_unit());
             if (m_simulation && m_simulation->is_archiving())
             {
                 ImGui::TextColored(ok_color, "Recording to %s", m_simulation->raw().simulationarchive_filename);
@@ -1003,7 +997,7 @@ void Application::draw_export_panel()
             ImGui::EndDisabled();
 
             ImGui::SeparatorText("Time series");
-            input_double_unit("Interval##csv", m_csv_interval, time_unit());
+            widgets::input_double("Interval##csv", m_csv_interval, time_unit());
             if (m_csv.is_open())
             {
                 ImGui::TextColored(ok_color, "Recording: %zu outputs written to %s", m_csv.blocks_written(),
@@ -1031,7 +1025,7 @@ void Application::draw_export_panel()
         {
             ImGui::TextWrapped("Generate a standalone script that recreates the initial conditions with the REBOUND "
                                "library.");
-            input_double_unit("Integrate until", m_code_integrate_until, time_unit());
+            widgets::input_double("Integrate until", m_code_integrate_until, time_unit());
             if (ImGui::Button("Python script"))
             {
                 m_code_language = 0;
@@ -1061,7 +1055,7 @@ void Application::draw_export_panel()
             ImGui::SeparatorText("Frame sequence");
             ImGui::InputText("Directory", &m_frames_directory);
             browse_button("##browseFrames", m_frames_directory, BrowseMode::Folder);
-            input_double_unit("Time per frame", m_sim_time_per_frame, time_unit());
+            widgets::input_double("Time per frame", m_sim_time_per_frame, time_unit());
             ImGui::SetItemTooltip("Simulated time between two frames, so that the video is smooth whatever the "
                                   "computation speed.");
             if (m_frames.is_recording())

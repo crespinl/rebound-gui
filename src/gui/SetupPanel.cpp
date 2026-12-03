@@ -19,13 +19,13 @@
 #include "gui/SetupPanel.hpp"
 
 #include "core/Presets.hpp"
+#include "gui/Widgets.hpp"
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
 #include <algorithm>
 #include <format>
-#include <numbers>
 #include <string>
 #include <utility>
 
@@ -35,32 +35,12 @@ namespace rgui
 namespace
 {
 
-constexpr double rad_to_deg = 180.0 / std::numbers::pi;
-
-std::string with_unit(std::string_view unit)
-{
-    return unit.empty() ? std::string("%.10g") : std::format("%.10g {}", unit);
-}
-
-bool input_double(char const* label, double& value, std::string const& format = "%.10g")
-{
-    return ImGui::InputDouble(label, &value, 0.0, 0.0, format.c_str());
-}
-
-bool input_double3(char const* label, std::array<double, 3>& value, std::string const& format)
-{
-    return ImGui::InputScalarN(label, ImGuiDataType_Double, value.data(), 3, nullptr, nullptr, format.c_str());
-}
+using widgets::input_double;
+using widgets::input_double3;
 
 bool input_angle(char const* label, double& radians)
 {
-    double degrees = radians * rad_to_deg;
-    if (ImGui::InputDouble(label, &degrees, 0.0, 0.0, "%.8g deg"))
-    {
-        radians = degrees / rad_to_deg;
-        return true;
-    }
-    return false;
+    return widgets::input_double_units(label, radians, widgets::angle_units);
 }
 
 void help_marker(std::string_view text)
@@ -132,7 +112,7 @@ bool draw_units(SimulationSetup& setup)
     help_marker("REBOUND is unit-less: only G matters. Changing units does not convert the values of existing "
                "bodies.");
     ImGui::BeginDisabled(setup.units != UnitSystem::Custom);
-    changed |= input_double("G", setup.g, "%.12g");
+    changed |= input_double("G", setup.g, {}, "%.12g");
     ImGui::EndDisabled();
     return changed;
 }
@@ -159,18 +139,18 @@ bool draw_integrator(SimulationSetup& setup)
     }
     help_marker(current.summary);
 
-    changed |= input_double(current.fixed_timestep ? "Timestep" : "Initial timestep", s.dt, with_unit(time));
+    changed |= input_double(current.fixed_timestep ? "Timestep" : "Initial timestep", s.dt, time);
 
     switch (s.type)
     {
     case IntegratorType::IAS15:
-        changed |= input_double("Epsilon", s.ias15_epsilon, "%.3g");
+        changed |= input_double("Epsilon", s.ias15_epsilon, {}, "%.3g");
         help_marker("Precision parameter. The default 1e-9 gives machine precision for most problems.");
         changed |= enum_combo("Timestep criterion", s.ias15_adaptive_mode, ias15_adaptive_mode_names);
         help_marker("PRS23 (REBOUND's default) uses a per-particle timescale: it can shrink the timestep "
                    "without bound when a particle's acceleration passes through zero (e.g. symmetric "
                    "configurations). Global uses max(error)/max(acceleration) over all particles.");
-        changed |= input_double("Minimum timestep", s.ias15_min_dt, with_unit(time));
+        changed |= input_double("Minimum timestep", s.ias15_min_dt, time);
         help_marker("0 = no minimum. A minimum can prevent the integration from stalling during very close "
                    "encounters, at the cost of accuracy.");
         break;
@@ -197,12 +177,12 @@ bool draw_integrator(SimulationSetup& setup)
     }
     case IntegratorType::Mercurius:
     case IntegratorType::TRACE:
-        changed |= input_double("Critical radius (Hill radii)", s.hybrid_r_crit_hill, "%.4g");
+        changed |= input_double("Critical radius (Hill radii)", s.hybrid_r_crit_hill, {}, "%.4g");
         help_marker("Close encounters within this many Hill radii are integrated with a high order scheme.");
         break;
     case IntegratorType::BS:
-        changed |= input_double("Relative tolerance", s.bs_eps_rel, "%.3g");
-        changed |= input_double("Absolute tolerance", s.bs_eps_abs, "%.3g");
+        changed |= input_double("Relative tolerance", s.bs_eps_rel, {}, "%.3g");
+        changed |= input_double("Absolute tolerance", s.bs_eps_abs, {}, "%.3g");
         break;
     case IntegratorType::Leapfrog:
         break;
@@ -224,7 +204,7 @@ bool draw_physics(SimulationSetup& setup)
     help_marker("Compensated summation reduces round-off errors. Only used by IAS15, Leapfrog and BS; the other "
                "integrators use their own gravity routine.");
 
-    changed |= input_double("Softening", setup.softening, with_unit(length));
+    changed |= input_double("Softening", setup.softening, length);
     help_marker("Gravitational softening length. Use 0 for point masses (planetary systems).");
 
     changed |= enum_combo("Collisions", setup.collision, std::array { "None", "Direct", "Line (swept)" });
@@ -248,9 +228,9 @@ bool draw_body_editor(SimulationSetup& setup, std::size_t index)
         = units.length.empty() ? std::string() : std::format("{}/{}", units.length, units.time);
 
     changed |= ImGui::InputText("Name", &body.name);
-    changed |= input_double("Mass", body.mass, with_unit(units.mass));
+    changed |= input_double("Mass", body.mass, units.mass);
     help_marker("A mass of 0 makes a test particle: it feels gravity but does not exert any.");
-    changed |= input_double("Radius", body.radius, with_unit(units.length));
+    changed |= input_double("Radius", body.radius, units.length);
     help_marker("Physical radius, used for collisions and to size the body in the viewport.");
     changed |= ImGui::ColorEdit3("Color", body.color.data());
 
@@ -262,8 +242,8 @@ bool draw_body_editor(SimulationSetup& setup, std::size_t index)
 
     if (body.mode == BodyInitMode::Cartesian)
     {
-        changed |= input_double3("Position", body.position, with_unit(units.length));
-        changed |= input_double3("Velocity", body.velocity, with_unit(velocity_unit));
+        changed |= input_double3("Position", body.position, units.length);
+        changed |= input_double3("Velocity", body.velocity, velocity_unit);
         return changed;
     }
 
@@ -288,9 +268,9 @@ bool draw_body_editor(SimulationSetup& setup, std::size_t index)
         }
         ImGui::EndCombo();
     }
-    changed |= input_double("Semi-major axis a", body.a, with_unit(units.length));
+    changed |= input_double("Semi-major axis a", body.a, units.length);
     help_marker("Negative for hyperbolic orbits (e > 1).");
-    changed |= input_double("Eccentricity e", body.e, "%.10g");
+    changed |= input_double("Eccentricity e", body.e, {}, "%.10g");
     changed |= input_angle("Inclination", body.inc);
     changed |= input_angle("Long. of ascending node", body.big_omega);
     changed |= input_angle("Argument of pericenter", body.omega);

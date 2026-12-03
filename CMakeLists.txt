@@ -95,6 +95,7 @@ add_executable(rebound-gui
     src/gui/Camera.cpp
     src/gui/Viewport.cpp
     src/gui/SetupPanel.cpp
+    src/gui/Widgets.cpp
     src/gui/FrameRecorder.cpp
     src/gui/FileDialog.cpp
     src/gui/Fonts.cpp
