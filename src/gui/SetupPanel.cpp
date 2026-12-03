@@ -242,8 +242,9 @@ bool draw_body_editor(SimulationSetup& setup, std::size_t index)
 
     if (body.mode == BodyInitMode::Cartesian)
     {
-        changed |= input_double3("Position", body.position, units.length);
-        changed |= input_double3("Velocity", body.velocity, velocity_unit);
+        // Same unit column for both rows, so that their components line up.
+        changed |= input_double3("Position", body.position, units.length, velocity_unit);
+        changed |= input_double3("Velocity", body.velocity, velocity_unit, units.length);
         return changed;
     }
 

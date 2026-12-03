@@ -47,14 +47,16 @@ void text(std::string_view value)
 }
 
 // Draws [field][unit][label] within the current item width. `field` draws the
-// value widget with the given hidden label, `unit` draws the unit (at most
-// `unit_width` wide). Grouped so that tooltips and hover tests apply to the whole.
+// value widget with the given hidden label, `unit` draws the unit in a column
+// `unit_width` wide. The label goes where ImGui puts its own labels, whatever the
+// unit's actual width. Grouped so that tooltips and hover tests apply to the whole.
 template<std::invocable<char const*> Field, std::invocable<> Unit>
 bool field_with_unit(char const* label, float unit_width, Field const& field, Unit const& unit)
 {
     float const spacing = ImGui::GetStyle().ItemInnerSpacing.x;
     float const total_width = ImGui::CalcItemWidth();
     float const reserved = unit_width > 0.0f ? unit_width + spacing : 0.0f;
+    float const start_x = ImGui::GetCursorPosX();
 
     ImGui::PushID(label);
     ImGui::BeginGroup();
@@ -67,7 +69,7 @@ bool field_with_unit(char const* label, float unit_width, Field const& field, Un
     }
     if (auto const shown = visible_label(label); !shown.empty())
     {
-        ImGui::SameLine(0.0f, spacing);
+        ImGui::SameLine(start_x + total_width + spacing);
         text(shown);
     }
     ImGui::EndGroup();
@@ -76,9 +78,10 @@ bool field_with_unit(char const* label, float unit_width, Field const& field, Un
 }
 
 template<std::invocable<char const*> Field>
-bool field_with_text_unit(char const* label, std::string_view unit, Field const& field)
+bool field_with_text_unit(
+    char const* label, std::string_view unit, Field const& field, std::string_view reserve_unit = {})
 {
-    float const width = unit.empty() ? 0.0f : text_width(unit);
+    float const width = std::max(unit.empty() ? 0.0f : text_width(unit), text_width(reserve_unit));
     return field_with_unit(label, width, field, [&] { text(unit); });
 }
 
@@ -90,12 +93,39 @@ bool input_double(char const* label, double& value, std::string_view unit, char 
         [&](char const* id) { return ImGui::InputDouble(id, &value, 0.0, 0.0, format); });
 }
 
-bool input_double3(char const* label, std::array<double, 3>& value, std::string_view unit, char const* format)
+bool input_double3(char const* label, std::array<double, 3>& value, std::string_view unit,
+    std::string_view reserve_unit, char const* format)
 {
+    static constexpr std::array<std::string_view, 3> axes { "x", "y", "z" };
     return field_with_text_unit(label, unit, [&](char const* id) {
-        return ImGui::InputScalarN(id, ImGuiDataType_Double, value.data(), static_cast<int>(value.size()), nullptr,
-            nullptr, format);
-    });
+        // Called right after the width of the whole field was set: split it between the components.
+        float const spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+        float const axis_width = std::ranges::max(axes | std::views::transform(text_width));
+        float const total_width = ImGui::CalcItemWidth();
+        float const component_width = std::max(
+            (total_width - static_cast<float>(axes.size()) * (axis_width + spacing)
+                - static_cast<float>(axes.size() - 1) * spacing)
+                / static_cast<float>(axes.size()),
+            1.0f);
+
+        bool changed = false;
+        ImGui::PushID(id);
+        ImGui::AlignTextToFramePadding();
+        for (auto const [i, axis] : std::views::enumerate(axes))
+        {
+            if (i > 0)
+                ImGui::SameLine(0.0f, spacing);
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextDisabled("%.*s", static_cast<int>(axis.size()), axis.data());
+            // Pad so that the fields line up even if the axis names differ in width.
+            ImGui::SameLine(0.0f, spacing + axis_width - text_width(axis));
+            ImGui::SetNextItemWidth(component_width);
+            changed |= ImGui::InputDouble("##component", &value[static_cast<std::size_t>(i)], 0.0, 0.0, format);
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+        return changed;
+    }, reserve_unit);
 }
 
 bool input_double_units(char const* label, double& value, std::span<DisplayUnit const> units, char const* format)

@@ -48,8 +48,10 @@ inline constexpr std::array angle_units {
 // An empty unit draws a plain numeric input.
 bool input_double(char const* label, double& value, std::string_view unit = {}, char const* format = "%.10g");
 
+// Three components labelled x, y, z. Room is kept for `reserve_unit` if it is wider
+// than `unit`: give rows shown together the same one so that their components line up.
 bool input_double3(char const* label, std::array<double, 3>& value, std::string_view unit = {},
-    char const* format = "%.10g");
+    std::string_view reserve_unit = {}, char const* format = "%.10g");
 
 // The unit is a drop-down list: the value is converted for display and editing.
 // The chosen unit is remembered per widget.
