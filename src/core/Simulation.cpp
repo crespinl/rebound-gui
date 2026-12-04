@@ -171,7 +171,7 @@ std::optional<IntegratorSettings> read_integrator(reb_simulation const& r)
 
     IntegratorSettings s;
     s.type = it->type;
-    s.dt = r.dt;
+    s.dt = std::abs(r.dt); // the sign is the integration direction, not part of the setup
     void* state = r.integrator.state;
     if (!state)
         return s;
@@ -466,13 +466,16 @@ Simulation::AdvanceResult Simulation::advance_to(double target_time, std::chrono
     AdvanceResult result;
     if (has_stopped() || m_sim->N == 0)
         return result;
+    // A target behind the current time (in the integration direction) is
+    // already reached: an overshooting step is never undone.
+    double const direction = integrates_backward() ? -1.0 : 1.0;
 
     auto const start = clock::now();
     auto const budget = wall_budget.count();
     constexpr std::size_t max_batch = 100'000;
     double max_span = options.max_batch_span;
 
-    while (m_sim->t < target_time)
+    while (direction * (target_time - m_sim->t) > 0.0)
     {
         double const elapsed = std::chrono::duration<double>(clock::now() - start).count();
         if (elapsed >= budget)
@@ -481,7 +484,7 @@ Simulation::AdvanceResult Simulation::advance_to(double target_time, std::chrono
         // Number of steps that fits both in the remaining simulated time and
         // in the remaining wall time budget.
         double const step_size = std::abs(m_sim->dt) > 0.0 ? std::abs(m_sim->dt) : 1.0;
-        double const steps_left = (target_time - m_sim->t) / step_size;
+        double const steps_left = direction * (target_time - m_sim->t) / step_size;
         // Adaptive integrators can grow their timestep within a batch, so in
         // exact mode they advance one step at a time near the target.
         bool const adaptive = !integrator_description(current_integrator()).fixed_timestep;
@@ -489,7 +492,9 @@ Simulation::AdvanceResult Simulation::advance_to(double target_time, std::chrono
         {
             // Let REBOUND shorten the final step(s) to finish exactly on time.
             auto const before = m_sim->steps_done;
+            auto const dcrit = check_backward_dcrit();
             reb_simulation_integrate(m_sim.get(), target_time);
+            report_backward_dcrit(dcrit);
             result.steps += m_sim->steps_done - before;
             result.reached_target = !has_stopped();
             if (options.after_batch)
@@ -509,7 +514,9 @@ Simulation::AdvanceResult Simulation::advance_to(double target_time, std::chrono
         auto const batch = std::clamp<std::size_t>(std::min(by_time, by_wall), 1, max_batch);
 
         auto const batch_start = clock::now();
+        auto const dcrit = check_backward_dcrit();
         reb_simulation_steps(m_sim.get(), batch);
+        report_backward_dcrit(dcrit);
         double const batch_seconds = std::chrono::duration<double>(clock::now() - batch_start).count();
         double const per_step = batch_seconds / static_cast<double>(batch);
         m_seconds_per_step = m_seconds_per_step > 0.0 ? 0.7 * m_seconds_per_step + 0.3 * per_step : per_step;
@@ -526,8 +533,59 @@ Simulation::AdvanceResult Simulation::advance_to(double target_time, std::chrono
 
 void Simulation::step(std::size_t count)
 {
-    if (!has_stopped() && m_sim->N > 0)
-        reb_simulation_steps(m_sim.get(), count);
+    if (has_stopped() || m_sim->N == 0)
+        return;
+    auto const dcrit = check_backward_dcrit();
+    reb_simulation_steps(m_sim.get(), count);
+    report_backward_dcrit(dcrit);
+}
+
+Simulation::DcritCheck Simulation::check_backward_dcrit() const
+{
+    DcritCheck check { .particles = m_sim->N };
+    if (!integrates_backward() || current_integrator() != IntegratorType::Mercurius || !m_sim->integrator.state)
+        return check;
+    // Same conditions as in reb_integrator_mercurius_step(): first step, or
+    // particles were added, removed (merges) or modified.
+    auto const* mercurius = static_cast<reb_integrator_mercurius_state const*>(m_sim->integrator.state);
+    check.recomputes = m_sim->did_modify_particles != 0 || mercurius->N_allocated_dcrit < m_sim->N;
+    return check;
+}
+
+void Simulation::report_backward_dcrit(DcritCheck const& before)
+{
+    if (!integrates_backward() || current_integrator() != IntegratorType::Mercurius)
+        return;
+    // Particles removed during the batch (merges) trigger a recomputation at
+    // the next step: already done unless the flag is still pending, in which
+    // case the next check reports it.
+    bool const removed_during_batch = m_sim->N != before.particles && m_sim->did_modify_particles == 0;
+    if (before.recomputes || removed_during_batch)
+        reb_simulation_warning(m_sim.get(),
+            "MERCURIUS recomputed its switching radii while integrating backward: they only use the Hill and "
+            "physical radii, not the velocity criteria, so close encounters may be less accurate. Integrate "
+            "forward for at least one step after adding or removing particles to avoid it.");
+}
+
+bool Simulation::supports_backward() const
+{
+    return integrator_description(current_integrator()).supports_backward;
+}
+
+bool Simulation::set_backward(bool backward)
+{
+    if (backward == integrates_backward())
+        return true;
+    if (backward && !supports_backward())
+        return false;
+    // Same as reb_simulation_integrate() when the target is behind: particles
+    // are synchronized after every batch, so only the sign of dt changes.
+    // IAS15 must not extrapolate its predictor from the previous step, done
+    // in the other direction.
+    reb_simulation_synchronize(m_sim.get());
+    m_sim->dt = -m_sim->dt;
+    m_sim->dt_last_done = 0.0;
+    return true;
 }
 
 std::string_view Simulation::describe_status(REB_STATUS status)
@@ -687,7 +745,7 @@ SimulationSetup Simulation::capture_setup(SimulationSetup const& base) const
     SimulationSetup setup = base;
     setup.bodies.clear();
     setup.move_to_com = false; // positions are already in the frame we want
-    setup.integrator.dt = m_sim->dt;
+    setup.integrator.dt = std::abs(m_sim->dt);
 
     for (std::size_t i = 0; i < m_sim->N; ++i)
     {

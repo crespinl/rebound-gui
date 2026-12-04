@@ -96,7 +96,9 @@ std::expected<void, std::string> CsvRecorder::open(std::filesystem::path const& 
     m_path = path;
     m_options = options;
     m_interval = interval;
+    m_start = start_time;
     m_next = start_time;
+    m_backward = false;
     m_blocks = 0;
     write_header(m_file, m_options);
     return {};
@@ -117,11 +119,30 @@ std::optional<double> CsvRecorder::next_output_time() const
 
 void CsvRecorder::record_if_due(Simulation const& simulation)
 {
-    if (!is_open() || simulation.time() < m_next)
+    if (!is_open())
+        return;
+    double const t = simulation.time();
+    if (m_backward ? t > m_next : t < m_next)
         return;
     record(simulation);
     // Skip output times that were jumped over (e.g. adaptive steps larger than the interval).
-    m_next += m_interval * (std::floor((simulation.time() - m_next) / m_interval) + 1.0);
+    double const skipped = std::floor(std::abs(t - m_next) / m_interval) + 1.0;
+    m_next += (m_backward ? -m_interval : m_interval) * skipped;
+}
+
+void CsvRecorder::set_backward(bool backward, double time)
+{
+    if (!is_open() || backward == m_backward)
+        return;
+    m_backward = backward;
+    if (m_blocks == 0 && m_next == m_start)
+        return; // the output at the start time is still due
+    // Grid index of `time`, rounded so that an output time reached up to
+    // rounding errors (already written) is not written again.
+    double const position = (time - m_start) / m_interval;
+    constexpr double tolerance = 1e-9;
+    double const index = backward ? std::ceil(position - tolerance) - 1.0 : std::floor(position + tolerance) + 1.0;
+    m_next = m_start + index * m_interval;
 }
 
 void CsvRecorder::record(Simulation const& simulation)

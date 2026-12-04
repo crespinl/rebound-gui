@@ -33,8 +33,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <algorithm>
 #include <functional>
 #include <print>
+#include <ranges>
 #include <source_location>
 #include <string>
 #include <vector>
@@ -236,6 +238,142 @@ void csv_recording()
     std::filesystem::remove(path);
 }
 
+SimulationSetup planetary_setup(IntegratorType integrator)
+{
+    SimulationSetup setup;
+    BodySpec star;
+    star.name = "Star";
+    star.mass = 1.0;
+    setup.bodies.push_back(star);
+    for (auto const [a, e] : { std::pair { 1.0, 0.1 }, std::pair { 1.6, 0.05 } })
+    {
+        BodySpec planet;
+        planet.name = std::format("Planet {}", setup.bodies.size());
+        planet.mass = 1e-3;
+        planet.mode = BodyInitMode::Orbital;
+        planet.primary = 0;
+        planet.a = a;
+        planet.e = e;
+        planet.anomaly = a; // spread the planets
+        setup.bodies.push_back(planet);
+    }
+    setup.integrator.type = integrator;
+    setup.integrator.dt = 0.01;
+    return setup;
+}
+
+void backward_integration()
+{
+    for (auto const& desc : integrator_descriptions)
+    {
+        auto sim = Simulation::create(planetary_setup(desc.type));
+        check(sim.has_value(), std::format("{}: builds", desc.label));
+        if (!sim)
+            continue;
+        check(sim->supports_backward() == desc.supports_backward, std::format("{}: capability", desc.label));
+        if (!desc.supports_backward)
+        {
+            check(!sim->set_backward(true) && !sim->integrates_backward(),
+                std::format("{}: backward integration is refused", desc.label));
+            continue;
+        }
+        auto const start = std::vector(sim->particles().begin(), sim->particles().end());
+
+        sim->advance_to(2.0, 10s, { .exact = true });
+        check(near(sim->time(), 2.0, 1e-12), std::format("{}: forward to t = 2 ({})", desc.label, sim->time()));
+        // Forward only: a target behind is already reached, nothing moves.
+        auto const before = sim->steps_done();
+        check(sim->advance_to(1.0, 10s).reached_target && sim->steps_done() == before,
+            std::format("{}: a target behind does not integrate backward", desc.label));
+
+        check(sim->set_backward(true) && sim->integrates_backward(), std::format("{}: set backward", desc.label));
+        check(sim->advance_to(0.0, 10s, { .exact = true }).reached_target,
+            std::format("{}: backward reaches t = 0", desc.label));
+        check(near(sim->time(), 0.0, 1e-12), std::format("{}: back at t = 0 ({})", desc.label, sim->time()));
+        check(sim->integrates_backward(), std::format("{}: still backward after an exact finish", desc.label));
+        // Back to the initial conditions, up to the integration error.
+        double max_error = 0.0;
+        for (auto const [p, q] : std::views::zip(start, sim->particles()))
+            max_error = std::max({ max_error, std::abs(p.x - q.x), std::abs(p.y - q.y), std::abs(p.z - q.z) });
+        check(max_error < 1e-5, std::format("{}: initial positions recovered ({:.2e})", desc.label, max_error));
+        check(sim->relative_energy_error() < 1e-5,
+            std::format("{}: energy conserved ({:.2e})", desc.label, sim->relative_energy_error()));
+
+        // The direction is not part of the setup.
+        check(sim->capture_setup(planetary_setup(desc.type)).integrator.dt > 0.0,
+            std::format("{}: captured timestep is positive", desc.label));
+    }
+}
+
+void mercurius_backward_warning()
+{
+    auto has_warning = [](Simulation& sim) {
+        return std::ranges::any_of(sim.drain_messages(), [](LogMessage const& m) {
+            return m.level == LogMessage::Level::Warning && m.text.contains("switching radii");
+        });
+    };
+    // Fresh simulation: the switching radii are first computed while going backward.
+    auto sim = Simulation::create(planetary_setup(IntegratorType::Mercurius));
+    if (!sim)
+        return;
+    sim->drain_messages();
+    sim->set_backward(true);
+    sim->step();
+    check(has_warning(*sim), "warning when dcrit is computed backward");
+    sim->step(10);
+    check(!has_warning(*sim), "no repeated warning while nothing changes");
+
+    // Computed forward first: reversing keeps them, no warning.
+    sim = Simulation::create(planetary_setup(IntegratorType::Mercurius));
+    if (!sim)
+        return;
+    sim->step();
+    sim->drain_messages();
+    sim->set_backward(true);
+    sim->advance_to(-1.0, 10s, { .exact = true });
+    check(!has_warning(*sim), "no warning when dcrit was computed forward");
+    // Particles modified (e.g. removed) while going backward.
+    sim->raw().did_modify_particles = 1;
+    sim->step();
+    check(has_warning(*sim), "warning when particles change while going backward");
+}
+
+void csv_recording_backward()
+{
+    auto const path = temp_path("backward.csv");
+    auto sim = Simulation::create(planetary_setup(IntegratorType::IAS15));
+    if (!sim)
+        return;
+    CsvRecorder recorder;
+    check(recorder.open(path, 1.0, 0.0).has_value(), "csv opens");
+    std::vector<double> times;
+    auto run_to = [&](double end) {
+        while (true)
+        {
+            auto const next = recorder.next_output_time();
+            if (!next || (sim->integrates_backward() ? *next < end : *next > end))
+                break;
+            sim->advance_to(*next, 10s, { .exact = true });
+            auto const blocks = recorder.blocks_written();
+            recorder.record_if_due(*sim);
+            if (recorder.blocks_written() != blocks)
+                times.push_back(sim->time());
+        }
+    };
+    run_to(3.0);
+    sim->set_backward(true);
+    recorder.set_backward(true, sim->time());
+    check(recorder.next_output_time() && near(*recorder.next_output_time(), 2.0, 1e-12),
+        "next output after reversing is t = 2");
+    run_to(-2.0);
+    recorder.close();
+    std::vector<double> const expected { 0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0, -1.0, -2.0 };
+    check(times.size() == expected.size(), std::format("{} outputs ({})", expected.size(), times.size()));
+    for (auto const [t, e] : std::views::zip(times, expected))
+        check(near(t, e, 1e-12), std::format("output at t = {} ({})", e, t));
+    std::filesystem::remove(path);
+}
+
 } // namespace
 
 void base64_round_trip()
@@ -383,6 +521,9 @@ int run_tests()
         { "code export", code_export },
         { "save and load", save_and_load },
         { "csv recording", csv_recording },
+        { "backward integration", backward_integration },
+        { "csv recording backward", csv_recording_backward },
+        { "MERCURIUS backward warning", mercurius_backward_warning },
         { "base64", base64_round_trip },
         { "setup JSON round trip", setup_json_round_trip },
         { "project round trip", project_round_trip },

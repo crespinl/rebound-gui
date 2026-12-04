@@ -83,6 +83,10 @@ private:
     Simulation& adopt_simulation(Simulation simulation, SimulationSetup setup, SimulationSetup applied_setup);
     void stop_recordings();
     void advance();
+    // Make the simulation and the recordings follow m_backward (falls back to
+    // forward if the integrator cannot integrate backward).
+    void apply_direction();
+    void step_once(); // a single step in the current direction
     void sample_diagnostics(bool force = false);
     void check_timestep();
     void reset_diagnostics();
@@ -149,6 +153,7 @@ private:
     static constexpr double default_speed = 1.0;
     double m_speed = default_speed; // simulated time per real second
     bool m_max_speed = false;
+    bool m_backward = false; // integrate backward in time (negative timestep)
     bool m_stop_at_enabled = false;
     double m_stop_at = 100.0;
     double m_measured_speed = 0.0;

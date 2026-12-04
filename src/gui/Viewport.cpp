@@ -345,8 +345,10 @@ double Viewport::sample_trails(Simulation const& simulation)
         double const speed = glm::length(velocity);
         glm::dvec3 const direction = speed > 0.0 ? velocity / speed : trail.last_direction;
 
-        bool const first = trail.points.empty() || t < trail.last_sample;
-        double const elapsed = t - trail.last_sample;
+        // Time can run in both directions (backward integration): trails are
+        // explicitly cleared when the simulation is replaced.
+        bool const first = trail.points.empty();
+        double const elapsed = std::abs(t - trail.last_sample);
         double const turned = first ? 0.0 : std::acos(std::clamp(glm::dot(direction, trail.last_direction), -1.0, 1.0));
         // Steps do not land exactly on the thresholds: small tolerance.
         bool const due = first || turned >= 0.999 * turn_per_sample || elapsed >= 0.999 * trail.max_interval;
@@ -370,7 +372,7 @@ double Viewport::sample_trails(Simulation const& simulation)
         }
 
         // When should the integrator stop next for this particle?
-        double const since_sample = t - trail.last_sample;
+        double const since_sample = std::abs(t - trail.last_sample);
         double const turned_since_sample = due ? 0.0 : turned;
         double span = trail.max_interval - since_sample;
         if (trail.turn_rate > 0.0)

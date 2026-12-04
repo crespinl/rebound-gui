@@ -105,14 +105,23 @@ public:
         std::uint64_t steps = 0;
     };
 
-    // Integrate towards `targetTime` but return early once `wallBudget` is
-    // used up so the GUI stays responsive. Particles are synchronized after
-    // each batch of steps.
+    // Integrate towards `targetTime` in the current direction (see
+    // set_backward()) but return early once `wallBudget` is used up so the GUI
+    // stays responsive. Particles are synchronized after each batch of steps.
+    // A target behind the current time counts as reached.
     AdvanceResult advance_to(double target_time, std::chrono::duration<double> wall_budget,
         AdvanceOptions const& options = {});
+    // Steps in the current direction (see set_backward()).
     void step(std::size_t count = 1);
 
     IntegratorType current_integrator() const;
+    // Whether the current integrator can integrate backward in time.
+    bool supports_backward() const;
+    // Direction of time: the sign of REBOUND's timestep.
+    bool integrates_backward() const { return m_sim->dt < 0.0; }
+    // Flip the sign of the timestep if needed. Returns false (and does
+    // nothing) if the integrator cannot integrate backward.
+    bool set_backward(bool backward);
     // Measured average wall time of one step (0 until steps were taken).
     double seconds_per_step() const { return m_seconds_per_step; }
 
@@ -170,6 +179,17 @@ private:
     };
 
     explicit Simulation(reb_simulation* sim);
+
+    // MERCURIUS computes its switching radii (dcrit) from the signed timestep:
+    // when they are (re)computed during a backward integration, the velocity
+    // criteria vanish. Take a check before stepping and report it afterwards.
+    struct DcritCheck
+    {
+        bool recomputes = false;
+        std::size_t particles = 0;
+    };
+    DcritCheck check_backward_dcrit() const;
+    void report_backward_dcrit(DcritCheck const& before);
 
     std::unique_ptr<reb_simulation, Deleter> m_sim;
     // Colors are keyed by particle name so they survive merges/removals.

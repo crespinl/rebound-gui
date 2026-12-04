@@ -160,6 +160,7 @@ Simulation& Application::adopt_simulation(Simulation simulation, SimulationSetup
     m_setup = std::move(setup);
     m_applied_setup = std::move(applied_setup);
     auto& adopted = m_simulation.emplace(std::move(simulation));
+    m_backward = adopted.integrates_backward(); // saved states keep their direction of time
     m_build_error.clear();
     m_setup_panel.selected_body.reset();
     m_viewport.selected.reset();
@@ -179,9 +180,11 @@ void Application::advance()
         m_playback_clock.reset();
         return;
     }
+    apply_direction();
     auto& sim = *m_simulation;
     auto const& io = ImGui::GetIO();
     double const t0 = sim.time();
+    double const direction = m_backward ? -1.0 : 1.0;
     // Capped: after a long frame (e.g. a file dialog was open), the simulation
     // does not try to catch up.
     double const real_dt = std::clamp(static_cast<double>(io.DeltaTime), 1e-4, 0.1);
@@ -192,13 +195,13 @@ void Application::advance()
     {
         // Video: every recorded frame advances by the same simulated time.
         if (!m_pending_frame_target)
-            m_pending_frame_target = t0 + m_frames.sim_time_per_frame();
+            m_pending_frame_target = t0 + direction * m_frames.sim_time_per_frame();
         target = *m_pending_frame_target;
         budget = 250ms;
     }
     else if (m_max_speed)
     {
-        target = std::numeric_limits<double>::infinity();
+        target = direction * std::numeric_limits<double>::infinity();
         budget = 30ms;
     }
     else
@@ -207,11 +210,16 @@ void Application::advance()
         // the clock to catch up instead of drifting faster than requested.
         if (!m_playback_clock)
             m_playback_clock = t0;
-        *m_playback_clock += m_speed * real_dt;
+        *m_playback_clock += direction * m_speed * real_dt;
         target = *m_playback_clock;
     }
-    if (m_stop_at_enabled)
-        target = std::min(target, m_stop_at);
+    // The stop time only applies when it is ahead in the direction of time.
+    std::optional<double> stop_time;
+    if (m_stop_at_enabled && direction * (m_stop_at - t0) >= 0.0)
+    {
+        stop_time = m_stop_at;
+        target = m_backward ? std::max(target, m_stop_at) : std::min(target, m_stop_at);
+    }
 
     // Trails are sampled during the integration (not once per frame) so that
     // they stay smooth whatever the speed.
@@ -226,8 +234,8 @@ void Application::advance()
     {
         // Land exactly on CSV output times and on the stop time.
         double goal = target;
-        bool exact = m_stop_at_enabled && goal == m_stop_at;
-        if (auto const next = m_csv.next_output_time(); next && *next <= goal)
+        bool exact = stop_time && goal == *stop_time;
+        if (auto const next = m_csv.next_output_time(); next && direction * (*next - goal) <= 0.0)
         {
             goal = *next;
             exact = true;
@@ -238,17 +246,18 @@ void Application::advance()
         options.exact = exact;
         auto const result = sim.advance_to(goal, remaining, options);
         m_csv.record_if_due(sim);
-        if (!result.reached_target || sim.has_stopped() || goal >= target)
+        if (!result.reached_target || sim.has_stopped() || goal == target)
             break;
     }
 
     // Too slow to follow the requested speed: drop the backlog rather than accumulate it.
-    if (m_playback_clock && sim.time() < *m_playback_clock)
+    if (m_playback_clock && direction * (sim.time() - *m_playback_clock) < 0.0)
         m_playback_clock = sim.time();
     if (m_frames.is_recording() || m_max_speed)
         m_playback_clock.reset();
 
-    if (m_frames.is_recording() && m_pending_frame_target && sim.time() >= *m_pending_frame_target)
+    if (m_frames.is_recording() && m_pending_frame_target
+        && direction * (sim.time() - *m_pending_frame_target) >= 0.0)
     {
         m_frames.mark_frame_ready();
         m_pending_frame_target.reset();
@@ -256,10 +265,10 @@ void Application::advance()
     if (sim.time() != t0)
         m_viewport.record_trails(sim);
 
-    double const instant_speed = (sim.time() - t0) / real_dt;
+    double const instant_speed = std::abs(sim.time() - t0) / real_dt;
     m_measured_speed = m_measured_speed == 0.0 ? instant_speed : 0.9 * m_measured_speed + 0.1 * instant_speed;
 
-    if (m_stop_at_enabled && sim.time() >= m_stop_at)
+    if (stop_time && direction * (sim.time() - *stop_time) >= 0.0)
     {
         m_running = false;
         log(LogMessage::Level::Info, std::format("Reached the stop time t = {}.", sim.time()));
@@ -272,6 +281,38 @@ void Application::advance()
     }
     check_timestep();
     sample_diagnostics();
+}
+
+void Application::apply_direction()
+{
+    if (!m_simulation)
+        return;
+    if (m_backward && !m_simulation->supports_backward())
+    {
+        m_backward = false;
+        log(LogMessage::Level::Warning,
+            std::format("{} cannot integrate backward in time: integrating forward.",
+                integrator_description(m_simulation->current_integrator()).label));
+    }
+    if (m_simulation->integrates_backward() != m_backward)
+    {
+        m_simulation->set_backward(m_backward);
+        // Targets computed for the other direction are meaningless now.
+        m_playback_clock.reset();
+        m_pending_frame_target.reset();
+    }
+    m_csv.set_backward(m_backward, m_simulation->time());
+}
+
+void Application::step_once()
+{
+    if (!m_simulation)
+        return;
+    apply_direction();
+    m_simulation->step();
+    m_csv.record_if_due(*m_simulation);
+    m_viewport.record_trails(*m_simulation);
+    sample_diagnostics(true);
 }
 
 void Application::check_timestep()
@@ -530,12 +571,11 @@ void Application::draw_menu_bar()
     {
         if (ImGui::MenuItem(m_running ? "Pause" : "Run", "Space", false, m_simulation.has_value()))
             m_running = !m_running;
-        if (ImGui::MenuItem("Step", nullptr, false, m_simulation.has_value() && !m_running) && m_simulation)
-        {
-            m_simulation->step();
-            m_viewport.record_trails(*m_simulation);
-            sample_diagnostics(true);
-        }
+        if (ImGui::MenuItem("Step", nullptr, false, m_simulation.has_value() && !m_running))
+            step_once();
+        bool const can_reverse = m_simulation && m_simulation->supports_backward();
+        if (ImGui::MenuItem("Integrate backward", nullptr, &m_backward, can_reverse))
+            apply_direction();
         if (ImGui::MenuItem("Reset to initial conditions"))
         {
             m_running = false;
@@ -591,7 +631,8 @@ void Application::draw_control_panel()
         if (m_simulation->has_stopped())
             ImGui::TextColored(error_color, "(%s)", Simulation::describe_status(m_simulation->status()).data());
         else
-            ImGui::TextColored(m_running ? ok_color : warning_color, m_running ? "(running)" : "(paused)");
+            ImGui::TextColored(m_running ? ok_color : warning_color, "(%s%s)", m_running ? "running" : "paused",
+                m_backward ? ", backward" : "");
     }
 
     // Transport controls
@@ -600,12 +641,8 @@ void Application::draw_control_panel()
         m_running = !m_running;
     ImGui::SameLine();
     ImGui::BeginDisabled(m_running);
-    if (ImGui::Button("Step") && m_simulation)
-    {
-        m_simulation->step();
-        m_viewport.record_trails(*m_simulation);
-        sample_diagnostics(true);
-    }
+    if (ImGui::Button("Step"))
+        step_once();
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Reset"))
@@ -644,6 +681,24 @@ void Application::draw_control_panel()
                               "to %g %s.",
             default_speed, speed_unit.c_str());
         ImGui::Checkbox("As fast as possible", &m_max_speed);
+
+        bool const can_reverse = m_simulation && m_simulation->supports_backward();
+        ImGui::BeginDisabled(!can_reverse);
+        int direction = m_backward ? 1 : 0;
+        bool direction_changed = ImGui::RadioButton("Forward", &direction, 0);
+        ImGui::SameLine();
+        direction_changed |= ImGui::RadioButton("Backward", &direction, 1);
+        ImGui::EndDisabled();
+        if (m_simulation && !can_reverse)
+            ImGui::SetItemTooltip("%s cannot integrate backward in time.",
+                integrator_description(m_simulation->current_integrator()).label.data());
+        else
+            ImGui::SetItemTooltip("Direction of time. Integrating backward uses a negative timestep.");
+        if (direction_changed)
+        {
+            m_backward = direction == 1;
+            apply_direction();
+        }
         if (m_running)
             ImGui::Text("Actual: %.3g %s/s", m_measured_speed, time_unit().empty() ? "units" : time_unit().data());
         ImGui::Checkbox("Stop at", &m_stop_at_enabled);

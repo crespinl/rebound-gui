@@ -50,6 +50,9 @@ public:
     std::optional<double> next_output_time() const;
     // Write a block of rows if the simulation reached the next output time.
     void record_if_due(Simulation const& simulation);
+    // Follow the integration direction: outputs stay on the grid
+    // start_time + k * interval, the next one is the first ahead of `time`.
+    void set_backward(bool backward, double time);
     // Unconditionally write the current state.
     void record(Simulation const& simulation);
 
@@ -62,7 +65,9 @@ private:
     std::filesystem::path m_path;
     CsvOptions m_options;
     double m_interval = 0.0;
+    double m_start = 0.0;
     double m_next = 0.0;
+    bool m_backward = false;
     std::size_t m_blocks = 0;
 };
 

@@ -51,24 +51,26 @@ struct IntegratorDescription
     std::string_view rebound_name; // name passed to reb_simulation_set_integrator
     std::string_view summary;
     bool fixed_timestep;
+    bool supports_backward; // can integrate with a negative timestep
 };
 
 inline constexpr std::array integrator_descriptions {
     IntegratorDescription { IntegratorType::IAS15, "IAS15", "ias15",
         "15th order, adaptive timestep, accurate to machine precision. Best general choice, handles close encounters.",
-        false },
+        false, true },
     IntegratorDescription { IntegratorType::WHFast, "WHFast", "whfast",
         "Symplectic Wisdom-Holman. Very fast for hierarchical (planetary) systems with a dominant central mass. "
         "Fixed timestep (~1/20 of the shortest orbital period). No close encounters.",
-        true },
+        true, true },
     IntegratorDescription { IntegratorType::Mercurius, "MERCURIUS", "mercurius",
-        "Hybrid symplectic: WHFast far from encounters, IAS15 during close encounters between planets.", true },
+        "Hybrid symplectic: WHFast far from encounters, IAS15 during close encounters between planets.", true, true },
     IntegratorDescription { IntegratorType::TRACE, "TRACE", "trace",
-        "Time-reversible hybrid integrator. Handles close encounters and close pericenter passages.", true },
+        "Time-reversible hybrid integrator. Handles close encounters and close pericenter passages.", true,
+        false }, // REBOUND's TRACE encounter step only integrates forward
     IntegratorDescription { IntegratorType::Leapfrog, "Leapfrog", "leapfrog",
-        "Second order symplectic, fixed timestep. Simple, good for large N with softening.", true },
+        "Second order symplectic, fixed timestep. Simple, good for large N with softening.", true, true },
     IntegratorDescription { IntegratorType::BS, "Bulirsch-Stoer", "bs",
-        "Adaptive Gragg-Bulirsch-Stoer. Accuracy set by relative/absolute tolerances.", false },
+        "Adaptive Gragg-Bulirsch-Stoer. Accuracy set by relative/absolute tolerances.", false, true },
 };
 
 IntegratorDescription const& integrator_description(IntegratorType type);
