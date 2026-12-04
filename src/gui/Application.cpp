@@ -457,8 +457,6 @@ void Application::frame()
     draw_about_window();
     draw_unsaved_changes_popup();
     draw_path_popup();
-    if (m_show_im_gui_demo)
-        ImGui::ShowDemoWindow(&m_show_im_gui_demo);
 
     // A docked tab is selected when its window gets focus, one window per frame.
     if (m_focus_default_tabs > 0)
@@ -586,7 +584,6 @@ void Application::draw_menu_bar()
     if (ImGui::BeginMenu("View"))
     {
         ImGui::MenuItem("Log", nullptr, &m_show_log);
-        ImGui::MenuItem("ImGui demo", nullptr, &m_show_im_gui_demo);
         ImGui::Separator();
         if (ImGui::MenuItem("Reset window layout"))
             m_reset_layout = true;
