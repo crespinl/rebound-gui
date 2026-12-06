@@ -246,6 +246,18 @@ SimulationSetup single_star()
     return setup;
 }
 
+SimulationSetup gravity_assist()
+{
+    auto setup = in_au_year_msun({});
+    setup.integrator.dt = 1e-5;
+    setup.integrator.ias15_adaptive_mode = Ias15AdaptiveMode::Global;
+    setup.title = "Gravity assist";
+    setup.bodies.push_back(cartesian("Sun", 1.0, {}, {}, sun_color, 0.005));
+    setup.bodies.push_back(cartesian("Jupiter", 0.0009546, {4.986994048, -1.454771294, 0.0}, {0.7715844771, 2.642488088, 0.0}, default_color(0), 0.000467));
+    setup.bodies.push_back(cartesian("Probe", 1e-27, {4.026350845, -0.8264628873, 0.0}, {2.64956159, 1.487162816, 0.0}, default_color(1), 0.0));
+    return setup;
+}
+
 constexpr std::array preset_list {
     Preset { "Solar system (J2000)", "Sun and the eight planets, WHFast, AU/yr/Msun.", solar_system },
     Preset { "Inner solar system + Jupiter", "Mercury to Jupiter with IAS15.", inner_solar_system },
@@ -254,6 +266,7 @@ constexpr std::array preset_list {
     Preset { "Circumbinary planet", "A planet orbiting an eccentric binary star.", circumbinary },
     Preset { "Asteroid belt", "Jupiter and 500 massless asteroids (test particles).", asteroid_belt },
     Preset { "Compact system (mergers)", "Eight closely packed planets, MERCURIUS + collisions.", compact_system },
+    Preset { "Gravity assist", "Gravity assist", gravity_assist },
     Preset { "Empty system", "A single star to start from scratch.", single_star },
 };
 
