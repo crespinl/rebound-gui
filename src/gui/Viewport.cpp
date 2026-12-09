@@ -27,6 +27,7 @@
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <optional>
 #include <ranges>
 
 namespace rgui
@@ -61,6 +62,19 @@ double nice_length(double value)
     if (mantissa >= 2.0)
         return 2.0 * base;
     return base;
+}
+
+// Straight 3D line split in segments, so that the parts behind the camera can be skipped.
+void draw_3d_line(ImDrawList& draw, Camera const& camera, glm::dvec3 a, glm::dvec3 b, ImU32 color, int segments,
+    float thickness = 1.0f)
+{
+    for (int s = 0; s < segments; ++s)
+    {
+        auto const p0 = camera.project(glm::mix(a, b, static_cast<double>(s) / segments));
+        auto const p1 = camera.project(glm::mix(a, b, static_cast<double>(s + 1) / segments));
+        if (p0.visible && p1.visible)
+            draw.AddLine(to_im_vec(p0.screen), to_im_vec(p1.screen), color, thickness);
+    }
 }
 
 constexpr std::size_t max_particles_for_all_orbits = 100;
@@ -199,6 +213,7 @@ nlohmann::json Viewport::save_state() const
                 { "showGrid", settings.show_grid },
                 { "showLabels", settings.show_labels },
                 { "showAxes", settings.show_axes },
+                { "showBox", settings.show_box },
                 { "pointSize", json_float(settings.point_size) },
                 { "radiusScale", json_float(settings.radius_scale) },
             } },
@@ -231,6 +246,7 @@ void Viewport::load_state(nlohmann::json const& state, Simulation const* simulat
         read(s, "showGrid", settings.show_grid);
         read(s, "showLabels", settings.show_labels);
         read(s, "showAxes", settings.show_axes);
+        read(s, "showBox", settings.show_box);
         read(s, "pointSize", settings.point_size);
         read(s, "radiusScale", settings.radius_scale);
     }
@@ -482,6 +498,8 @@ void Viewport::draw(Simulation const* simulation)
     if (simulation)
     {
         auto const origin = frame_origin(*simulation);
+        if (settings.show_box)
+            draw_box(draw, *simulation, origin);
         if (settings.show_orbits)
             draw_orbits(draw, *simulation, origin);
         if (settings.show_trails)
@@ -501,19 +519,13 @@ void Viewport::draw_grid(ImDrawList& draw) const
     // Grid in the z = 0 plane around the camera target, spacing adapted to the zoom level.
     double const spacing = nice_length(m_camera.distance / 4.0);
     constexpr int half_lines = 12;
-    constexpr int segments = 24; // split lines so that parts behind the camera can be skipped
+    constexpr int segments = 24;
     glm::dvec2 const center { std::round(m_camera.target.x / spacing) * spacing,
         std::round(m_camera.target.y / spacing) * spacing };
     double const half_size = spacing * half_lines;
 
     auto draw_line = [&](glm::dvec3 a, glm::dvec3 b, ImU32 color) {
-        for (int s = 0; s < segments; ++s)
-        {
-            auto const p0 = m_camera.project(glm::mix(a, b, static_cast<double>(s) / segments));
-            auto const p1 = m_camera.project(glm::mix(a, b, static_cast<double>(s + 1) / segments));
-            if (p0.visible && p1.visible)
-                draw.AddLine(to_im_vec(p0.screen), to_im_vec(p1.screen), color);
-        }
+        draw_3d_line(draw, m_camera, a, b, color, segments);
     };
 
     for (int i = -half_lines; i <= half_lines; ++i)
@@ -524,6 +536,35 @@ void Viewport::draw_grid(ImDrawList& draw) const
             color);
         draw_line({ center.x - half_size, center.y + offset, 0.0 }, { center.x + half_size, center.y + offset, 0.0 },
             color);
+    }
+}
+
+void Viewport::draw_box(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin) const
+{
+    auto const size = simulation.box_size();
+    if (!size)
+        return;
+    glm::dvec3 const half = glm::dvec3 { (*size)[0], (*size)[1], (*size)[2] } / 2.0;
+    // Open boundaries remove particles: warm color. Periodic: cold color.
+    ImU32 const color = simulation.is_periodic() ? IM_COL32(110, 170, 255, 150) : IM_COL32(255, 150, 80, 150);
+    constexpr int segments = 16;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        int const u = (axis + 1) % 3;
+        int const v = (axis + 2) % 3;
+        for (double const su : { -1.0, 1.0 })
+        {
+            for (double const sv : { -1.0, 1.0 })
+            {
+                glm::dvec3 a {};
+                a[u] = su * half[u];
+                a[v] = sv * half[v];
+                glm::dvec3 b = a;
+                a[axis] = -half[axis];
+                b[axis] = half[axis];
+                draw_3d_line(draw, m_camera, a - origin, b - origin, color, segments, 1.5f);
+            }
+        }
     }
 }
 
@@ -560,6 +601,14 @@ void Viewport::draw_trails(ImDrawList& draw, Simulation const& simulation) const
 
     std::vector<ImVec2> points;
     auto const origin = frame_origin(simulation);
+    // In a periodic box, a jump of more than half the box between two samples
+    // is a body re-entering on the other side: do not join these points.
+    std::optional<glm::dvec3> wrap_threshold;
+    if (auto const size = simulation.box_size(); size && simulation.is_periodic())
+        wrap_threshold = glm::dvec3 { (*size)[0], (*size)[1], (*size)[2] } / 2.0;
+    auto const wrapped = [&](glm::dvec3 const& a, glm::dvec3 const& b) {
+        return wrap_threshold && glm::any(glm::greaterThan(glm::abs(b - a), *wrap_threshold));
+    };
     constexpr int fade_steps = 4; // older parts of the trail are drawn more transparent
     for (std::size_t i = 0; i < m_trails.size(); ++i)
     {
@@ -584,6 +633,8 @@ void Viewport::draw_trails(ImDrawList& draw, Simulation const& simulation) const
             };
             for (std::size_t k = begin; k < end; ++k)
             {
+                if (k > begin && wrapped(trail[k - 1], trail[k]))
+                    flush();
                 auto const projected = m_camera.project(trail[k]);
                 if (projected.visible)
                     points.push_back(to_im_vec(projected.screen));
@@ -593,7 +644,10 @@ void Viewport::draw_trails(ImDrawList& draw, Simulation const& simulation) const
             if (end == trail.size())
             {
                 // Join the trail to the current position of the body.
-                auto const current = m_camera.project(position_of(particles[i]) - origin);
+                auto const position = position_of(particles[i]) - origin;
+                if (wrapped(trail.back(), position))
+                    flush();
+                auto const current = m_camera.project(position);
                 if (current.visible)
                     points.push_back(to_im_vec(current.screen));
             }

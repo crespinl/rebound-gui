@@ -84,6 +84,8 @@ EnumNames<CollisionDetection> const collision_names { { CollisionDetection::None
     { CollisionDetection::Direct, "direct" }, { CollisionDetection::Line, "line" } };
 EnumNames<CollisionResolution> const resolution_names { { CollisionResolution::Merge, "merge" },
     { CollisionResolution::HardSphere, "hardsphere" }, { CollisionResolution::Halt, "halt" } };
+EnumNames<BoundaryCondition> const boundary_names { { BoundaryCondition::None, "none" },
+    { BoundaryCondition::Open, "open" }, { BoundaryCondition::Periodic, "periodic" } };
 EnumNames<BodyInitMode> const init_mode_names { { BodyInitMode::Cartesian, "cartesian" },
     { BodyInitMode::Orbital, "orbital" } };
 EnumNames<AnomalyType> const anomaly_names { { AnomalyType::True, "true" }, { AnomalyType::Mean, "mean" } };
@@ -235,6 +237,9 @@ void to_json(json& j, SimulationSetup const& setup)
         { "collision",
             { { "detection", enum_name(setup.collision, collision_names) },
                 { "resolution", enum_name(setup.collision_resolution, resolution_names) } } },
+        { "boundary",
+            { { "type", enum_name(setup.boundary.type, boundary_names) }, { "rootSize", setup.boundary.root_size },
+                { "rootBoxes", setup.boundary.root_boxes }, { "ghostBoxes", setup.boundary.ghost_boxes } } },
         { "moveToCom", setup.move_to_com },
         { "angles", "radian" },
         { "bodies", setup.bodies | std::views::transform(body_to_json) | std::ranges::to<std::vector>() },
@@ -255,6 +260,13 @@ void from_json(json const& j, SimulationSetup& setup)
     {
         read_enum(*it, "detection", setup.collision, collision_names);
         read_enum(*it, "resolution", setup.collision_resolution, resolution_names);
+    }
+    if (auto const it = j.find("boundary"); it != j.end())
+    {
+        read_enum(*it, "type", setup.boundary.type, boundary_names);
+        read(*it, "rootSize", setup.boundary.root_size);
+        read(*it, "rootBoxes", setup.boundary.root_boxes);
+        read(*it, "ghostBoxes", setup.boundary.ghost_boxes);
     }
     read(j, "moveToCom", setup.move_to_com);
     if (auto const it = j.find("bodies"); it != j.end())

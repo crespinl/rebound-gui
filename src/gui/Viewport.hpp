@@ -59,6 +59,7 @@ struct ViewSettings
     bool show_grid = true;
     bool show_labels = true;
     bool show_axes = true;
+    bool show_box = true; // simulation box, when there is a boundary
     float point_size = 3.0f;   // minimum radius in pixels
     float radius_scale = 1.0f; // multiplies physical radii
 };
@@ -116,6 +117,7 @@ private:
     void handle_input(Simulation const* simulation, ImVec2 canvas_size);
     void draw_grid(ImDrawList& draw) const;
     void draw_axes_gizmo(ImDrawList& draw) const;
+    void draw_box(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin) const;
     void draw_trails(ImDrawList& draw, Simulation const& simulation) const;
     void draw_orbits(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin) const;
     void draw_particles(ImDrawList& draw, Simulation const& simulation, glm::dvec3 origin);

@@ -510,6 +510,83 @@ void invalid_projects()
     check(project_from_json(newer, notes).has_value() && notes.size() == 1, "newer format loads with a warning");
 }
 
+SimulationSetup boundary_setup(BoundaryCondition type)
+{
+    SimulationSetup setup;
+    setup.integrator.type = IntegratorType::Leapfrog;
+    setup.integrator.dt = 1e-3;
+    setup.move_to_com = false;
+    setup.boundary.type = type;
+    setup.boundary.root_size = 10.0;
+    setup.boundary.ghost_boxes = { 0, 0, 0 };
+    BodySpec a;
+    a.position = { 1.0, 0.0, 0.0 };
+    a.velocity = { 5.0, 15.1, 26.0 };
+    BodySpec b;
+    b.position = { -1.0, 0.0, 0.0 };
+    b.velocity = { -5.0, -15.1, -26.0 };
+    setup.bodies = { a, b };
+    return setup;
+}
+
+void boundary_conditions()
+{
+    // Same scenario as REBOUND's test_boundary.py (massless particles).
+    auto periodic = Simulation::create(boundary_setup(BoundaryCondition::Periodic));
+    check(periodic.has_value(), "periodic simulation builds");
+    if (periodic)
+    {
+        periodic->advance_to(1.0, 10s, { .exact = true });
+        auto const p = periodic->particles();
+        check(periodic->size() == 2, "periodic boundary keeps particles");
+        check(near(p[0].x, -4.0, 1e-9) && near(p[0].y, -4.9, 1e-9) && near(p[0].z, -4.0, 1e-9),
+            "periodic boundary wraps positions");
+        auto const size = periodic->box_size();
+        check(size && (*size)[0] == 10.0, "box size reported");
+    }
+
+    auto open = Simulation::create(boundary_setup(BoundaryCondition::Open));
+    check(open.has_value(), "open simulation builds");
+    if (open)
+    {
+        open->advance_to(1.0, 10s, { .exact = true });
+        check(open->size() == 0, "open boundary removes escaping particles");
+    }
+
+    check(!Simulation::create(boundary_setup(BoundaryCondition::None)).value().box_size(), "no box without boundary");
+
+    auto outside = boundary_setup(BoundaryCondition::Open);
+    outside.bodies[0].position = { 6.0, 0.0, 0.0 };
+    auto const rejected = Simulation::create(outside);
+    check(!rejected && rejected.error().find("outside") != std::string::npos, "body outside the box rejected");
+
+    auto bad = boundary_setup(BoundaryCondition::Periodic);
+    bad.integrator.type = IntegratorType::WHFast;
+    bad.boundary.root_size = 0.0;
+    bad.boundary.root_boxes = { 1, 0, 1 };
+    bad.boundary.ghost_boxes = { -1, 0, 0 };
+    check(bad.validate().size() == 4, "invalid boundary settings reported");
+
+    auto setup = boundary_setup(BoundaryCondition::Periodic);
+    setup.boundary.root_boxes = { 2, 3, 1 };
+    setup.boundary.ghost_boxes = { 1, 2, 0 };
+    nlohmann::json const j = setup;
+    check(nlohmann::json::parse(j.dump()).get<SimulationSetup>() == setup, "boundary JSON round trip");
+
+    auto const python = export_python(setup);
+    check(python.find("sim.boundary = \"periodic\"") != std::string::npos
+            && python.find("sim.N_root_x, sim.N_root_y, sim.N_root_z = 2, 3, 1") != std::string::npos
+            && python.find("sim.N_ghost_x, sim.N_ghost_y, sim.N_ghost_z = 1, 2, 0") != std::string::npos,
+        "boundary exported to Python");
+    auto const c = export_c(setup);
+    check(c.find("r->boundary = REB_BOUNDARY_PERIODIC;") != std::string::npos, "boundary exported to C");
+
+    // The box is part of REBOUND's binary format.
+    std::vector<std::string> notes;
+    auto const copy = Simulation::deserialize(periodic->serialize(), setup, notes);
+    check(copy && copy->is_periodic() && copy->box_size() == periodic->box_size(), "boundary survives serialization");
+}
+
 int run_tests()
 {
     std::vector<std::pair<std::string_view, std::function<void()>>> const tests {
@@ -528,6 +605,7 @@ int run_tests()
         { "setup JSON round trip", setup_json_round_trip },
         { "project round trip", project_round_trip },
         { "invalid projects", invalid_projects },
+        { "boundary conditions", boundary_conditions },
     };
     for (auto const& [name, test] : tests)
     {

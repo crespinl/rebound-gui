@@ -103,6 +103,20 @@ bool uses_compensated_gravity(SimulationSetup const& setup)
         && (t == IntegratorType::IAS15 || t == IntegratorType::Leapfrog || t == IntegratorType::BS);
 }
 
+std::string_view boundary_name(BoundaryCondition b)
+{
+    switch (b)
+    {
+    case BoundaryCondition::Open:
+        return "open";
+    case BoundaryCondition::Periodic:
+        return "periodic";
+    case BoundaryCondition::None:
+        break;
+    }
+    return "none";
+}
+
 std::string body_label(BodySpec const& body, std::size_t index)
 {
     return body.name.empty() ? std::format("body{}", index) : body.name;
@@ -203,6 +217,19 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
         line("sim.N_active = {}  # the remaining particles are test particles", *active);
     if (setup.move_to_com)
         line("sim.move_to_com()");
+    if (auto const& b = setup.boundary; b.type != BoundaryCondition::None)
+    {
+        line("");
+        line("# Set after adding the particles: REBOUND refuses particles outside of the box.");
+        line("sim.boundary = {}", quoted(boundary_name(b.type)));
+        line("sim.root_size = {}", num(b.root_size));
+        line("sim.N_root_x, sim.N_root_y, sim.N_root_z = {}, {}, {}", b.root_boxes[0], b.root_boxes[1], b.root_boxes[2]);
+        if (b.type == BoundaryCondition::Periodic)
+            line("sim.N_ghost_x, sim.N_ghost_y, sim.N_ghost_z = {}, {}, {}", b.ghost_boxes[0], b.ghost_boxes[1],
+                b.ghost_boxes[2]);
+        else
+            line("sim.track_energy_offset = 1");
+    }
 
     if (options.include_output)
     {
@@ -348,6 +375,21 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         line("    r->N_active = {}; // the remaining particles are test particles", *active);
     if (setup.move_to_com)
         line("    reb_simulation_move_to_com(r);");
+    if (auto const& b = setup.boundary; b.type != BoundaryCondition::None)
+    {
+        line("");
+        line("    // Set after adding the particles: REBOUND refuses particles outside of the box.");
+        line("    r->boundary = {};",
+            b.type == BoundaryCondition::Periodic ? "REB_BOUNDARY_PERIODIC" : "REB_BOUNDARY_OPEN");
+        line("    r->root_size = {};", num(b.root_size));
+        line("    r->N_root_x = {}; r->N_root_y = {}; r->N_root_z = {};", b.root_boxes[0], b.root_boxes[1],
+            b.root_boxes[2]);
+        if (b.type == BoundaryCondition::Periodic)
+            line("    r->N_ghost_x = {}; r->N_ghost_y = {}; r->N_ghost_z = {};", b.ghost_boxes[0], b.ghost_boxes[1],
+                b.ghost_boxes[2]);
+        else
+            line("    r->track_energy_offset = 1;");
+    }
 
     if (options.include_output)
     {

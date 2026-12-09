@@ -32,6 +32,11 @@ IntegratorDescription const& integrator_description(IntegratorType type)
     return it != integrator_descriptions.end() ? *it : integrator_descriptions.front();
 }
 
+std::array<double, 3> BoundarySettings::box_size() const
+{
+    return { root_size * root_boxes[0], root_size * root_boxes[1], root_size * root_boxes[2] };
+}
+
 std::optional<std::size_t> SimulationSetup::active_particle_count() const
 {
     auto const is_massive = [](BodySpec const& b) { return b.mass != 0.0; };
@@ -60,6 +65,29 @@ std::vector<std::string> SimulationSetup::validate() const
     if (collision != CollisionDetection::None
         && std::ranges::none_of(bodies, [](BodySpec const& b) { return b.radius > 0.0; }))
         issues.emplace_back("Collision detection is on but no body has a non-zero radius.");
+
+    if (boundary.type != BoundaryCondition::None)
+    {
+        if (!std::isfinite(boundary.root_size) || boundary.root_size <= 0.0)
+            issues.emplace_back("The size of the simulation box must be positive.");
+        if (std::ranges::any_of(boundary.root_boxes, [](int n) { return n < 1; }))
+            issues.emplace_back("The box needs at least one root box along each axis.");
+    }
+    if (boundary.type == BoundaryCondition::Periodic)
+    {
+        if (std::ranges::any_of(boundary.ghost_boxes, [](int n) { return n < 0; }))
+            issues.emplace_back("The number of ghost boxes cannot be negative.");
+        // WHFast and the hybrid integrators work in heliocentric/Jacobi
+        // coordinates with their own gravity: wrapping positions breaks them.
+        auto const t = integrator.type;
+        if (t == IntegratorType::WHFast || t == IntegratorType::Mercurius || t == IntegratorType::TRACE)
+            issues.emplace_back(std::format("{} does not support periodic boundaries. Use IAS15, Leapfrog or "
+                                            "Bulirsch-Stoer.",
+                integrator_description(t).label));
+        // REBOUND's compensated summation does not loop over ghost boxes.
+        if (gravity == GravityMode::Compensated && std::ranges::any_of(boundary.ghost_boxes, [](int n) { return n > 0; }))
+            issues.emplace_back("Compensated gravity ignores ghost boxes: use basic gravity with periodic boundaries.");
+    }
 
     for (auto const [i, body] : std::views::enumerate(bodies))
     {

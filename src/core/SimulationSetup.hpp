@@ -148,6 +148,31 @@ enum class CollisionResolution
     Halt,
 };
 
+// What happens at the edges of the simulation box (values match REBOUND's enum).
+// REBOUND's shearing-sheet boundary is not offered: it needs the SEI integrator.
+enum class BoundaryCondition
+{
+    None = 0,     // infinite space, no box
+    Open = 1,     // particles leaving the box are removed
+    Periodic = 2, // particles leaving the box re-enter on the opposite side
+};
+
+struct BoundarySettings
+{
+    BoundaryCondition type = BoundaryCondition::None;
+    // The box is centered on the origin and made of root boxes (cubes of side
+    // `root_size`): its size is root_size * root_boxes along each axis.
+    double root_size = 10.0;
+    std::array<int, 3> root_boxes { 1, 1, 1 };
+    // Periodic only: number of ghost copies of the box on each side whose
+    // gravity is included (0 ignores the gravity of the periodic images).
+    std::array<int, 3> ghost_boxes { 1, 1, 1 };
+
+    std::array<double, 3> box_size() const;
+
+    friend bool operator==(BoundarySettings const&, BoundarySettings const&) = default;
+};
+
 // ---------------------------------------------------------------------------
 // Bodies
 // ---------------------------------------------------------------------------
@@ -213,6 +238,8 @@ struct SimulationSetup
 
     CollisionDetection collision = CollisionDetection::None;
     CollisionResolution collision_resolution = CollisionResolution::Merge;
+
+    BoundarySettings boundary;
 
     bool move_to_com = true;
 

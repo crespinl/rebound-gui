@@ -215,6 +215,25 @@ bool draw_physics(SimulationSetup& setup)
         std::array { "Merge (conserves mass and momentum)", "Hard sphere (bounce)", "Halt simulation" });
     ImGui::EndDisabled();
 
+    changed |= enum_combo("Boundary", setup.boundary.type, std::array { "None", "Open", "Periodic" });
+    help_marker("None: infinite space. Open: bodies leaving the box are removed. Periodic: bodies leaving the box "
+               "re-enter on the opposite side. The box is centered on the origin.");
+    if (setup.boundary.type != BoundaryCondition::None)
+    {
+        changed |= input_double("Root box size", setup.boundary.root_size, length);
+        help_marker("Side of one (cubic) root box.");
+        changed |= ImGui::InputInt3("Root boxes", setup.boundary.root_boxes.data());
+        help_marker("Number of root boxes along x, y and z. The box is root size x this number along each axis.");
+        auto const size = setup.boundary.box_size();
+        ImGui::TextDisabled("Box: %.6g x %.6g x %.6g %s", size[0], size[1], size[2], length.data());
+    }
+    if (setup.boundary.type == BoundaryCondition::Periodic)
+    {
+        changed |= ImGui::InputInt3("Ghost boxes", setup.boundary.ghost_boxes.data());
+        help_marker("Copies of the box on each side whose gravity is included (and collisions with the nearest "
+                   "ones). 0 ignores the periodic images. The cost grows as (2n+1)^3.");
+    }
+
     changed |= ImGui::Checkbox("Move to center of mass frame", &setup.move_to_com);
     return changed;
 }

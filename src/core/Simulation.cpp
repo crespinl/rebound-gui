@@ -120,6 +120,51 @@ void apply_physics(reb_simulation& r, SimulationSetup const& setup)
     }
 }
 
+// Must be called once all particles are added: REBOUND refuses to add
+// particles outside of the box.
+void apply_boundary(reb_simulation& r, BoundarySettings const& b)
+{
+    r.boundary = static_cast<decltype(r.boundary)>(b.type);
+    if (b.type == BoundaryCondition::None)
+        return;
+    r.root_size = b.root_size;
+    r.N_root_x = static_cast<std::size_t>(b.root_boxes[0]);
+    r.N_root_y = static_cast<std::size_t>(b.root_boxes[1]);
+    r.N_root_z = static_cast<std::size_t>(b.root_boxes[2]);
+    if (b.type == BoundaryCondition::Periodic)
+    {
+        r.N_ghost_x = b.ghost_boxes[0];
+        r.N_ghost_y = b.ghost_boxes[1];
+        r.N_ghost_z = b.ghost_boxes[2];
+    }
+    else
+    {
+        r.track_energy_offset = 1; // energy carried away by removed particles
+    }
+}
+
+std::optional<BoundarySettings> read_boundary(reb_simulation const& r)
+{
+    BoundarySettings b;
+    switch (r.boundary)
+    {
+    case reb_simulation::REB_BOUNDARY_NONE:
+        return b;
+    case reb_simulation::REB_BOUNDARY_OPEN:
+        b.type = BoundaryCondition::Open;
+        break;
+    case reb_simulation::REB_BOUNDARY_PERIODIC:
+        b.type = BoundaryCondition::Periodic;
+        break;
+    default:
+        return std::nullopt;
+    }
+    b.root_size = r.root_size;
+    b.root_boxes = { static_cast<int>(r.N_root_x), static_cast<int>(r.N_root_y), static_cast<int>(r.N_root_z) };
+    b.ghost_boxes = { r.N_ghost_x, r.N_ghost_y, r.N_ghost_z };
+    return b;
+}
+
 // Function pointers are not saved in REBOUND binary files.
 void restore_function_pointers(reb_simulation& r, SimulationSetup const& setup)
 {
@@ -317,6 +362,20 @@ std::expected<Simulation, std::string> Simulation::create(SimulationSetup const&
     if (setup.move_to_com && r.N > 0)
         reb_simulation_move_to_com(&r);
 
+    apply_boundary(r, setup.boundary);
+    if (setup.boundary.type != BoundaryCondition::None)
+    {
+        auto const size = setup.boundary.box_size();
+        for (std::size_t i = 0; i < r.N; ++i)
+        {
+            auto const& p = r.particles[i];
+            if (std::abs(p.x) > size[0] / 2.0 || std::abs(p.y) > size[1] / 2.0 || std::abs(p.z) > size[2] / 2.0)
+                return std::unexpected(std::format("Body {} starts outside of the simulation box ({} x {} x {}{}).",
+                    simulation.name_of(i), size[0], size[1], size[2],
+                    setup.move_to_com ? ", after moving to the center of mass frame" : ""));
+        }
+    }
+
     simulation.reset_conservation_reference();
     return simulation;
 }
@@ -381,6 +440,13 @@ std::expected<Simulation::Loaded, std::string> Simulation::load_from_file(std::f
         notes.emplace_back("Collision resolution is not stored in REBOUND files; using 'merge'.");
         apply_physics(*raw, base);
     }
+
+    if (raw->boundary == reb_simulation::REB_BOUNDARY_SHEAR)
+    {
+        notes.emplace_back("The shearing-sheet boundary is not supported by the GUI; using periodic boundaries.");
+        raw->boundary = reb_simulation::REB_BOUNDARY_PERIODIC;
+    }
+    base.boundary = read_boundary(*raw).value_or(BoundarySettings {});
 
     for (std::size_t i = 0; i < raw->N; ++i)
     {
@@ -738,6 +804,15 @@ void Simulation::stop_archive()
     std::free(m_sim->simulationarchive_filename);
     m_sim->simulationarchive_filename = nullptr;
     m_sim->simulationarchive_auto_interval = 0.0;
+}
+
+std::optional<std::array<double, 3>> Simulation::box_size() const
+{
+    if (m_sim->boundary == reb_simulation::REB_BOUNDARY_NONE || m_sim->root_size <= 0.0)
+        return std::nullopt;
+    auto const s = m_sim->root_size;
+    return std::array { s * static_cast<double>(m_sim->N_root_x), s * static_cast<double>(m_sim->N_root_y),
+        s * static_cast<double>(m_sim->N_root_z) };
 }
 
 SimulationSetup Simulation::capture_setup(SimulationSetup const& base) const

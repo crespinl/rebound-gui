@@ -21,6 +21,7 @@
 #include "core/Rebound.hpp"
 #include "core/SimulationSetup.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -28,6 +29,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -98,6 +100,9 @@ public:
     std::uint64_t steps_done() const { return m_sim->steps_done; }
     std::span<reb_particle const> particles() const { return { m_sim->particles, m_sim->N }; }
     std::size_t size() const { return m_sim->N; }
+    // Size of the simulation box (centered on the origin), if there is a boundary.
+    std::optional<std::array<double, 3>> box_size() const;
+    bool is_periodic() const { return m_sim->boundary == reb_simulation::REB_BOUNDARY_PERIODIC; }
 
     struct AdvanceResult
     {

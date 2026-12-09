@@ -814,6 +814,9 @@ void Application::draw_view_settings()
     ImGui::Checkbox("Labels", &s.show_labels);
     ImGui::SameLine();
     ImGui::Checkbox("Axes", &s.show_axes);
+    ImGui::SameLine();
+    ImGui::Checkbox("Box", &s.show_box);
+    ImGui::SetItemTooltip("Simulation box (open or periodic boundaries only).");
     ImGui::SliderFloat("Point size", &s.point_size, 1.0f, 12.0f, "%.1f px");
     ImGui::SliderFloat("Radius scale", &s.radius_scale, 1.0f, 10000.0f, "x%.0f", ImGuiSliderFlags_Logarithmic);
     ImGui::SetItemTooltip("Inflate physical radii to make bodies visible (1 = true size).");
