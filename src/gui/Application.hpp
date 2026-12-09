@@ -166,11 +166,14 @@ private:
         float time;
         float log10_energy_error;
         float log10_angular_momentum_error;
+        float megno; // NaN when the simulation does not compute it
     };
     std::vector<DiagnosticSample> m_diagnostics;
     std::chrono::steady_clock::time_point m_last_sample {};
     double m_current_energy_error = 0.0;
     double m_current_angular_momentum_error = 0.0;
+    double m_current_megno = 0.0;
+    double m_current_lyapunov = 0.0;
     std::optional<double> m_log_dt_average; // running average of log(timestep)
     bool m_timestep_warned = false;
 

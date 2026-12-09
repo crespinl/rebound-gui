@@ -173,6 +173,25 @@ struct BoundarySettings
     friend bool operator==(BoundarySettings const&, BoundarySettings const&) = default;
 };
 
+// Chaos indicators. REBOUND integrates the first order variational equations
+// of a random initial deviation and computes from them the MEGNO <Y>
+// (Cincotta & Simo 2000) and the largest Lyapunov characteristic number.
+struct ChaosSettings
+{
+    bool megno = false;
+    // Seed of the random initial deviation vector (reproducible results).
+    unsigned seed = 0;
+
+    friend bool operator==(ChaosSettings const&, ChaosSettings const&) = default;
+};
+
+// Whether REBOUND computes the MEGNO with this integrator (Bulirsch-Stoer
+// integrates variational equations, but not the MEGNO).
+constexpr bool supports_megno(IntegratorType type)
+{
+    return type == IntegratorType::IAS15 || type == IntegratorType::WHFast;
+}
+
 // ---------------------------------------------------------------------------
 // Bodies
 // ---------------------------------------------------------------------------
@@ -240,6 +259,8 @@ struct SimulationSetup
     CollisionResolution collision_resolution = CollisionResolution::Merge;
 
     BoundarySettings boundary;
+
+    ChaosSettings chaos;
 
     bool move_to_com = true;
 

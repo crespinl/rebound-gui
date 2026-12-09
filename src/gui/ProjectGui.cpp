@@ -30,8 +30,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <utility>
 
 namespace rgui
@@ -258,22 +260,28 @@ bool Application::save_project_as()
 
 json Application::save_gui_state() const
 {
-    json time = json::array(), energy = json::array(), angular_momentum = json::array();
+    json time = json::array(), energy = json::array(), angular_momentum = json::array(), megno = json::array();
+    bool const has_megno
+        = std::ranges::none_of(m_diagnostics, [](DiagnosticSample const& s) { return std::isnan(s.megno); });
     for (auto const& sample : m_diagnostics)
     {
         time.push_back(json_float(sample.time));
         energy.push_back(json_float(sample.log10_energy_error));
         angular_momentum.push_back(json_float(sample.log10_angular_momentum_error));
+        if (has_megno)
+            megno.push_back(json_float(sample.megno));
     }
+    json diagnostics { { "time", std::move(time) }, { "log10EnergyError", std::move(energy) },
+        { "log10AngularMomentumError", std::move(angular_momentum) } };
+    if (has_megno && !m_diagnostics.empty())
+        diagnostics["megno"] = std::move(megno);
     return {
         { "view", m_viewport.save_state() },
         { "selected", m_viewport.selected ? json(*m_viewport.selected) : json(nullptr) },
         { "playback",
             { { "speed", m_speed }, { "maxSpeed", m_max_speed }, { "stopAtEnabled", m_stop_at_enabled },
                 { "stopAt", m_stop_at }, { "pauseOnSingleParticle", m_pause_on_single_particle } } },
-        { "diagnostics",
-            { { "time", std::move(time) }, { "log10EnergyError", std::move(energy) },
-                { "log10AngularMomentumError", std::move(angular_momentum) } } },
+        { "diagnostics", std::move(diagnostics) },
         { "export",
             {
                 { "binaryPath", m_binary_path },
@@ -313,15 +321,17 @@ void Application::load_gui_state(json const& state)
     }
     if (auto const it = state.find("diagnostics"); it != state.end())
     {
-        std::vector<float> time, energy, angular_momentum;
+        std::vector<float> time, energy, angular_momentum, megno;
         read(*it, "time", time);
         read(*it, "log10EnergyError", energy);
         read(*it, "log10AngularMomentumError", angular_momentum);
+        read(*it, "megno", megno);
         if (time.size() == energy.size() && time.size() == angular_momentum.size() && !time.empty())
         {
             m_diagnostics.clear();
             for (std::size_t i = 0; i < time.size(); ++i)
-                m_diagnostics.push_back({ time[i], energy[i], angular_momentum[i] });
+                m_diagnostics.push_back({ time[i], energy[i], angular_momentum[i],
+                    megno.size() == time.size() ? megno[i] : std::numeric_limits<float>::quiet_NaN() });
             sample_diagnostics(true); // current values, after the stored history
         }
     }

@@ -295,12 +295,10 @@ void Application::apply_direction()
 {
     if (!m_simulation)
         return;
-    if (m_backward && !m_simulation->supports_backward())
+    if (auto const reason = m_simulation->backward_unsupported_reason(); m_backward && reason)
     {
         m_backward = false;
-        log(LogMessage::Level::Warning,
-            std::format("{} cannot integrate backward in time: integrating forward.",
-                integrator_description(m_simulation->current_integrator()).label));
+        log(LogMessage::Level::Warning, std::format("{} Integrating forward.", *reason));
     }
     if (m_simulation->integrates_backward() != m_backward)
     {
@@ -375,10 +373,15 @@ void Application::sample_diagnostics(bool force)
 
     m_current_energy_error = m_simulation->relative_energy_error();
     m_current_angular_momentum_error = m_simulation->relative_angular_momentum_error();
+    m_current_megno = m_simulation->megno();
+    m_current_lyapunov = m_simulation->lyapunov();
     auto const t = static_cast<float>(m_simulation->time());
     if (!m_diagnostics.empty() && m_diagnostics.back().time == t)
         return;
-    m_diagnostics.push_back({ t, safe_log10(m_current_energy_error), safe_log10(m_current_angular_momentum_error) });
+    float const megno = m_simulation->computes_megno() ? static_cast<float>(m_current_megno)
+                                                       : std::numeric_limits<float>::quiet_NaN();
+    m_diagnostics.push_back(
+        { t, safe_log10(m_current_energy_error), safe_log10(m_current_angular_momentum_error), megno });
     if (m_diagnostics.size() > max_diagnostic_samples)
     {
         // Decimate: keep every other sample so the plot covers the whole run.
@@ -695,8 +698,7 @@ void Application::draw_control_panel()
         direction_changed |= ImGui::RadioButton("Backward", &direction, 1);
         ImGui::EndDisabled();
         if (m_simulation && !can_reverse)
-            ImGui::SetItemTooltip("%s cannot integrate backward in time.",
-                integrator_description(m_simulation->current_integrator()).label.data());
+            ImGui::SetItemTooltip("%s", m_simulation->backward_unsupported_reason().value_or("").c_str());
         else
             ImGui::SetItemTooltip("Direction of time. Integrating backward uses a negative timestep.");
         if (direction_changed)
@@ -921,7 +923,12 @@ void Application::draw_particles_panel()
         if (ImGui::Button("Follow"))
             m_viewport.follow(i);
         ImGui::SameLine();
-        if (ImGui::Button("Remove"))
+        ImGui::BeginDisabled(!sim.can_remove_particles());
+        bool const remove = ImGui::Button("Remove");
+        ImGui::EndDisabled();
+        if (!sim.can_remove_particles())
+            ImGui::SetItemTooltip("REBOUND cannot remove particles while it integrates variational equations (MEGNO).");
+        if (remove)
         {
             reb_simulation_remove_particle(&sim.raw(), i);
             m_viewport.selected.reset();
@@ -971,10 +978,29 @@ void Application::draw_diagnostics_panel()
     if (m_simulation->raw().track_energy_offset)
         ImGui::TextDisabled("Energy lost in mergers is accounted for (track_energy_offset).");
 
+    // Only plot the MEGNO if the whole history has it (it is reset with the simulation).
+    bool const plot_megno = m_simulation->computes_megno()
+        && std::ranges::none_of(m_diagnostics, [](DiagnosticSample const& s) { return std::isnan(s.megno); });
+    if (m_simulation->computes_megno())
+    {
+        ImGui::Text("MEGNO <Y>: %.6g", m_current_megno);
+        ImGui::SetItemTooltip("Tends to 2 for quasi-periodic orbits, to 0 for stable isochronous ones, and grows "
+                              "as lambda t / 2 for chaotic ones. Integrate over many orbital periods.");
+        ImGui::SameLine(0, 30);
+        if (m_current_lyapunov > 0.0)
+            ImGui::Text("Lyapunov exponent: %.4g (Lyapunov time %.4g)", m_current_lyapunov, 1.0 / m_current_lyapunov);
+        else
+            ImGui::Text("Lyapunov exponent: %.4g", m_current_lyapunov);
+        ImGui::SetItemTooltip("Largest Lyapunov characteristic number, from a linear fit of the MEGNO (Cincotta & "
+                              "Simo 2000). In inverse time units; the Lyapunov time is its inverse.");
+    }
+
     if (m_diagnostics.size() >= 2)
     {
         float const width = ImGui::GetContentRegionAvail().x;
-        float const height = std::max(60.0f, (ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing()) / 2);
+        float const plots = plot_megno ? 3.0f : 2.0f;
+        float const height
+            = std::max(60.0f, (ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing()) / plots);
         auto plot = [&](char const* label, float DiagnosticSample::* member) {
             std::vector<float> values;
             values.reserve(m_diagnostics.size());
@@ -989,6 +1015,8 @@ void Application::draw_diagnostics_panel()
         };
         plot("log10 |dE/E0|", &DiagnosticSample::log10_energy_error);
         plot("log10 |dL/L0|", &DiagnosticSample::log10_angular_momentum_error);
+        if (plot_megno)
+            plot("MEGNO <Y>", &DiagnosticSample::megno);
     }
     ImGui::End();
 }

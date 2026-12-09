@@ -230,6 +230,12 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
         else
             line("sim.track_energy_offset = 1");
     }
+    if (setup.chaos.megno)
+    {
+        line("");
+        line("# Variational equations for the chaos indicators (after all particles are added).");
+        line("sim.init_megno(seed={})", setup.chaos.seed);
+    }
 
     if (options.include_output)
     {
@@ -238,6 +244,8 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
         line("sim.integrate({})", num(options.integrate_until));
         line("dE = abs((sim.energy() - E0) / E0) if E0 != 0 else abs(sim.energy() - E0)");
         line("print(f\"t = {{sim.t}}, N = {{sim.N}}, relative energy error = {{dE:.3e}}\")");
+        if (setup.chaos.megno)
+            line("print(f\"MEGNO = {{sim.megno()}}, Lyapunov exponent = {{sim.lyapunov()}}\")");
         line("for p in sim.particles:");
         line("    print(p.name, p.x, p.y, p.z)");
     }
@@ -390,6 +398,12 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         else
             line("    r->track_energy_offset = 1;");
     }
+    if (setup.chaos.megno)
+    {
+        line("");
+        line("    // Variational equations for the chaos indicators (after all particles are added).");
+        line("    reb_simulation_init_megno_seed(r, {});", setup.chaos.seed);
+    }
 
     if (options.include_output)
     {
@@ -398,6 +412,8 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         line("    reb_simulation_integrate(r, {});", num(options.integrate_until));
         line("    double dE = E0 != 0. ? fabs((reb_simulation_energy(r) - E0) / E0) : fabs(reb_simulation_energy(r) - E0);");
         line(R"(    printf("t = %g, N = %zu, relative energy error = %.3e\n", r->t, r->N, dE);)");
+        if (setup.chaos.megno)
+            line(R"(    printf("MEGNO = %.16g, Lyapunov exponent = %.16g\n", reb_simulation_megno(r), reb_simulation_lyapunov(r));)");
         line("    for (size_t i = 0; i < r->N; i++) {{");
         line("        struct reb_particle p = r->particles[i];");
         line(R"(        printf("%s %.16g %.16g %.16g\n", p.name ? p.name : "", p.x, p.y, p.z);)");

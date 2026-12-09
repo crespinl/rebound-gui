@@ -376,6 +376,11 @@ std::expected<Simulation, std::string> Simulation::create(SimulationSetup const&
         }
     }
 
+    // Last: the random deviation vectors are drawn for the particles in the
+    // simulation, in their final frame.
+    if (setup.chaos.megno)
+        reb_simulation_init_megno_seed(&r, setup.chaos.seed);
+
     simulation.reset_conservation_reference();
     return simulation;
 }
@@ -447,6 +452,11 @@ std::expected<Simulation::Loaded, std::string> Simulation::load_from_file(std::f
         raw->boundary = reb_simulation::REB_BOUNDARY_PERIODIC;
     }
     base.boundary = read_boundary(*raw).value_or(BoundarySettings {});
+    // The MEGNO state (variational particles and running sums) is in the file.
+    base.chaos.megno = raw->calculate_megno != 0;
+    base.chaos.seed = raw->rand_seed;
+    if (raw->N_var > 0 && !base.chaos.megno)
+        notes.emplace_back("The file contains variational equations: they are integrated but not shown.");
 
     for (std::size_t i = 0; i < raw->N; ++i)
     {
@@ -633,9 +643,31 @@ void Simulation::report_backward_dcrit(DcritCheck const& before)
             "forward for at least one step after adding or removing particles to avoid it.");
 }
 
+std::optional<std::string> Simulation::backward_unsupported_reason() const
+{
+    auto const& desc = integrator_description(current_integrator());
+    if (!desc.supports_backward)
+        return std::format("{} cannot integrate backward in time.", desc.label);
+    // MEGNO is a time average since its initialization: REBOUND assumes that
+    // the time increases.
+    if (computes_megno())
+        return "MEGNO can only be computed forward in time.";
+    return std::nullopt;
+}
+
 bool Simulation::supports_backward() const
 {
-    return integrator_description(current_integrator()).supports_backward;
+    return !backward_unsupported_reason();
+}
+
+double Simulation::megno() const
+{
+    return computes_megno() ? reb_simulation_megno(m_sim.get()) : 0.0;
+}
+
+double Simulation::lyapunov() const
+{
+    return computes_megno() ? reb_simulation_lyapunov(m_sim.get()) : 0.0;
 }
 
 bool Simulation::set_backward(bool backward)

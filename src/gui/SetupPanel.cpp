@@ -238,6 +238,27 @@ bool draw_physics(SimulationSetup& setup)
     return changed;
 }
 
+bool draw_chaos(SimulationSetup& setup)
+{
+    bool changed = false;
+    auto& chaos = setup.chaos;
+    changed |= ImGui::Checkbox("MEGNO and Lyapunov exponent", &chaos.megno);
+    help_marker("Integrates the variational equations of a random deviation to measure chaos (shown in the "
+               "Diagnostics panel). MEGNO <Y> tends to 2 for quasi-periodic orbits and grows linearly for chaotic "
+               "ones. Needs IAS15 or WHFast (Jacobi coordinates, safe mode), basic gravity, no "
+               "boundary, and no collisions that modify particles. About doubles the cost of each step.");
+    ImGui::BeginDisabled(!chaos.megno);
+    int seed = static_cast<int>(chaos.seed);
+    if (ImGui::InputInt("Seed", &seed))
+    {
+        chaos.seed = static_cast<unsigned>(std::max(seed, 0));
+        changed = true;
+    }
+    help_marker("Seed of the random initial deviation. The indicators do not depend on it in the long run.");
+    ImGui::EndDisabled();
+    return changed;
+}
+
 bool draw_body_editor(SimulationSetup& setup, std::size_t index)
 {
     bool changed = false;
@@ -442,6 +463,8 @@ SetupPanelResult draw_setup_panel(SimulationSetup& setup, SetupPanelState& state
         result.changed |= draw_integrator(setup);
     if (ImGui::CollapsingHeader("Physics"))
         result.changed |= draw_physics(setup);
+    if (ImGui::CollapsingHeader("Chaos indicators"))
+        result.changed |= draw_chaos(setup);
     if (ImGui::CollapsingHeader(std::format("Bodies ({})###bodies", setup.bodies.size()).c_str(),
             ImGuiTreeNodeFlags_DefaultOpen))
         result.changed |= draw_bodies(setup, state);

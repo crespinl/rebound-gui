@@ -240,6 +240,7 @@ void to_json(json& j, SimulationSetup const& setup)
         { "boundary",
             { { "type", enum_name(setup.boundary.type, boundary_names) }, { "rootSize", setup.boundary.root_size },
                 { "rootBoxes", setup.boundary.root_boxes }, { "ghostBoxes", setup.boundary.ghost_boxes } } },
+        { "chaos", { { "megno", setup.chaos.megno }, { "seed", setup.chaos.seed } } },
         { "moveToCom", setup.move_to_com },
         { "angles", "radian" },
         { "bodies", setup.bodies | std::views::transform(body_to_json) | std::ranges::to<std::vector>() },
@@ -267,6 +268,11 @@ void from_json(json const& j, SimulationSetup& setup)
         read(*it, "rootSize", setup.boundary.root_size);
         read(*it, "rootBoxes", setup.boundary.root_boxes);
         read(*it, "ghostBoxes", setup.boundary.ghost_boxes);
+    }
+    if (auto const it = j.find("chaos"); it != j.end())
+    {
+        read(*it, "megno", setup.chaos.megno);
+        read(*it, "seed", setup.chaos.seed);
     }
     read(j, "moveToCom", setup.move_to_com);
     if (auto const it = j.find("bodies"); it != j.end())

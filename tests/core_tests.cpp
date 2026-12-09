@@ -39,6 +39,7 @@
 #include <ranges>
 #include <source_location>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -405,6 +406,7 @@ void setup_json_round_trip()
         }
         setup.integrator.ias15_adaptive_mode = Ias15AdaptiveMode::Aarseth85;
         setup.collision_resolution = CollisionResolution::HardSphere;
+        setup.chaos = { .megno = true, .seed = 42 };
         nlohmann::json const j = setup;
         // Through text, as in a file.
         auto const back = nlohmann::json::parse(j.dump()).get<SimulationSetup>();
@@ -529,6 +531,136 @@ SimulationSetup boundary_setup(BoundaryCondition type)
     return setup;
 }
 
+SimulationSetup star_and_planets(std::size_t planets, double spacing)
+{
+    SimulationSetup setup;
+    BodySpec star;
+    star.name = "star";
+    star.mass = 1.0;
+    setup.bodies.push_back(star);
+    for (std::size_t i = 0; i < planets; ++i)
+    {
+        BodySpec planet;
+        planet.name = std::format("planet{}", i);
+        planet.mode = BodyInitMode::Orbital;
+        planet.mass = 1e-3;
+        planet.a = std::pow(spacing, static_cast<double>(i));
+        planet.e = 0.05;
+        planet.anomaly = static_cast<double>(i) * 2.0;
+        setup.bodies.push_back(planet);
+    }
+    setup.chaos.megno = true;
+    setup.integrator.dt = 0.05;
+    return setup;
+}
+
+void megno_indicators()
+{
+    // A widely spaced pair of planets is quasi-periodic: <Y> -> 2.
+    for (auto const type : { IntegratorType::IAS15, IntegratorType::WHFast })
+    {
+        auto setup = star_and_planets(2, 2.0);
+        setup.integrator.type = type;
+        auto const label = integrator_description(type).label;
+        check(setup.validate().empty(), std::format("{}: MEGNO setup validates", label));
+        auto sim = Simulation::create(setup);
+        check(sim.has_value(), std::format("{}: MEGNO simulation builds", label));
+        if (!sim)
+            continue;
+        check(sim->computes_megno(), "MEGNO is computed");
+        check(!sim->supports_backward() && sim->backward_unsupported_reason().has_value(),
+            "no backward integration with MEGNO");
+        check(!sim->can_remove_particles(), "particles cannot be removed with variational particles");
+        sim->advance_to(2000.0, 60s);
+        auto const messages = sim->drain_messages();
+        check(std::ranges::none_of(messages, [](LogMessage const& m) { return m.level == LogMessage::Level::Error; }),
+            std::format("{}: no REBOUND error", label));
+        check(near(sim->megno(), 2.0, 0.1), std::format("{}: quasi-periodic MEGNO {} ~ 2", label, sim->megno()));
+        check(std::abs(sim->lyapunov()) < 1e-2, std::format("{}: small Lyapunov exponent {}", label, sim->lyapunov()));
+    }
+
+    // Pythagorean three-body problem: strongly chaotic.
+    {
+        SimulationSetup setup;
+        for (auto const [m, x, y] : { std::tuple { 3.0, 1.0, 3.0 }, { 4.0, -2.0, -1.0 }, { 5.0, 1.0, -1.0 } })
+        {
+            BodySpec body;
+            body.mass = m;
+            body.position = { x, y, 0.0 };
+            setup.bodies.push_back(body);
+        }
+        setup.chaos.megno = true;
+        auto sim = Simulation::create(setup);
+        check(sim.has_value(), "Pythagorean problem builds");
+        if (sim)
+        {
+            sim->advance_to(30.0, 60s);
+            check(sim->megno() > 4.0, std::format("chaotic MEGNO {} grows", sim->megno()));
+            check(sim->lyapunov() > 0.0, std::format("chaotic Lyapunov exponent {} is positive", sim->lyapunov()));
+        }
+    }
+
+    // Unsupported combinations are rejected before REBOUND reports errors.
+    auto const rejected = [](auto modify) {
+        auto setup = star_and_planets(1, 2.0);
+        modify(setup);
+        return !setup.validate().empty();
+    };
+    check(rejected([](SimulationSetup& s) { s.integrator.type = IntegratorType::Mercurius; }), "MERCURIUS rejected");
+    check(rejected([](SimulationSetup& s) { s.integrator.type = IntegratorType::Leapfrog; }), "Leapfrog rejected");
+    check(rejected([](SimulationSetup& s) { s.integrator.type = IntegratorType::BS; }), "Bulirsch-Stoer rejected");
+    check(rejected([](SimulationSetup& s) {
+        s.integrator.type = IntegratorType::WHFast;
+        s.integrator.whfast_coordinates = WHFastCoordinates::DemocraticHeliocentric;
+    }),
+        "WHFast democratic heliocentric rejected");
+    check(rejected([](SimulationSetup& s) { s.gravity = GravityMode::Compensated; }), "compensated gravity rejected");
+    check(rejected([](SimulationSetup& s) {
+        s.collision = CollisionDetection::Direct;
+        s.collision_resolution = CollisionResolution::Merge;
+    }),
+        "merging collisions rejected");
+    check(rejected([](SimulationSetup& s) { s.boundary.type = BoundaryCondition::Open; }), "boundaries rejected");
+    check(!rejected([](SimulationSetup& s) {
+        s.collision = CollisionDetection::Direct;
+        s.collision_resolution = CollisionResolution::Halt;
+        s.bodies[0].radius = 0.01;
+    }),
+        "halting collisions accepted");
+
+    // The seed makes the result reproducible, and the state survives a save.
+    auto const setup = star_and_planets(3, 1.4);
+    auto a = Simulation::create(setup);
+    auto b = Simulation::create(setup);
+    check(a && b, "MEGNO simulations build");
+    if (!a || !b)
+        return;
+    a->advance_to(50.0, 10s);
+    b->advance_to(50.0, 10s);
+    check(a->megno() == b->megno(), "same seed, same MEGNO");
+    std::vector<std::string> notes;
+    auto c = Simulation::deserialize(a->serialize(), setup, notes);
+    check(c.has_value() && c->computes_megno(), "MEGNO state deserializes");
+    if (!c)
+        return;
+    // Same number of steps (advance_to's batches depend on the measured wall time).
+    a->step(500);
+    c->step(500);
+    check(same_particles(*a, *c) && a->megno() == c->megno() && a->lyapunov() == c->lyapunov(),
+        "deserialized MEGNO continues bit for bit");
+
+    auto const path = temp_path("megno.bin");
+    check(a->save_snapshot(path, true).has_value(), "MEGNO snapshot saved");
+    auto loaded = Simulation::load_from_file(path);
+    check(loaded && loaded->setup.chaos.megno && loaded->simulation.computes_megno(), "MEGNO detected in REBOUND file");
+    std::filesystem::remove(path);
+
+    auto const python = export_python(setup, {});
+    auto const c_code = export_c(setup, {});
+    check(python.contains("sim.init_megno(seed=0)"), "Python export initializes MEGNO");
+    check(c_code.contains("reb_simulation_init_megno_seed(r, 0);"), "C export initializes MEGNO");
+}
+
 void boundary_conditions()
 {
     // Same scenario as REBOUND's test_boundary.py (massless particles).
@@ -606,6 +738,7 @@ int run_tests()
         { "project round trip", project_round_trip },
         { "invalid projects", invalid_projects },
         { "boundary conditions", boundary_conditions },
+        { "MEGNO and Lyapunov exponent", megno_indicators },
     };
     for (auto const& [name, test] : tests)
     {

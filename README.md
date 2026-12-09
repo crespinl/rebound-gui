@@ -36,6 +36,8 @@ REBOUND 5.2.3, GLFW 3.5.1, Dear ImGui 1.93.1 (docking), GLM 1.0.3, stb (PNG writ
   center of mass or any particle, fading trails, osculating orbits, labels, grid and scale bar. Click to
   select, double-click to follow.
 - **Diagnostics**: relative energy and angular momentum errors over time, REBOUND warnings in the log.
+  Optional chaos indicators (Setup > Chaos indicators): MEGNO <Y> over time and the largest Lyapunov
+  exponent, from REBOUND's variational equations (IAS15 or WHFast).
 - **Projects** (`.rgproj`, File > Open / Save project, Ctrl+O / Ctrl+S): everything needed to resume a
   session. The exact state of the simulation is stored in REBOUND's binary format, so a reopened
   simulation continues bit for bit; the project also keeps the edited and applied setups, the energy and

@@ -120,7 +120,9 @@ public:
     void step(std::size_t count = 1);
 
     IntegratorType current_integrator() const;
-    // Whether the current integrator can integrate backward in time.
+    // Why the simulation cannot integrate backward in time (integrator, MEGNO),
+    // or nothing if it can.
+    std::optional<std::string> backward_unsupported_reason() const;
     bool supports_backward() const;
     // Direction of time: the sign of REBOUND's timestep.
     bool integrates_backward() const { return m_sim->dt < 0.0; }
@@ -154,6 +156,15 @@ public:
         m_initial_energy = reference.energy;
         m_initial_angular_momentum = reference.angular_momentum;
     }
+
+    // Chaos indicators (see ChaosSettings), 0 when not computed.
+    bool computes_megno() const { return m_sim->calculate_megno != 0; }
+    // MEGNO <Y>: tends to 2 for quasi-periodic orbits, grows as lambda * t / 2 for chaotic ones.
+    double megno() const;
+    // Largest Lyapunov characteristic number (1 / time), estimated from the MEGNO.
+    double lyapunov() const;
+    // Removing particles is impossible while variational equations are integrated.
+    bool can_remove_particles() const { return m_sim->N_var == 0; }
 
     std::string_view name_of(std::size_t index) const;
     Color color_of(std::size_t index) const;

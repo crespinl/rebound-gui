@@ -89,6 +89,28 @@ std::vector<std::string> SimulationSetup::validate() const
             issues.emplace_back("Compensated gravity ignores ghost boxes: use basic gravity with periodic boundaries.");
     }
 
+    if (chaos.megno)
+    {
+        // Restrictions of REBOUND's variational equations.
+        auto const t = integrator.type;
+        if (!supports_megno(t))
+            issues.emplace_back(std::format("MEGNO needs IAS15 or WHFast (REBOUND does not compute it with {}).",
+                integrator_description(t).label));
+        if (t == IntegratorType::WHFast && integrator.whfast_coordinates != WHFastCoordinates::Jacobi)
+            issues.emplace_back("MEGNO with WHFast needs Jacobi coordinates.");
+        if (t == IntegratorType::WHFast && !integrator.whfast_safe_mode)
+            issues.emplace_back("MEGNO with WHFast needs safe mode.");
+        if (gravity == GravityMode::Compensated && t != IntegratorType::WHFast)
+            issues.emplace_back("MEGNO needs basic gravity: REBOUND has no compensated variational gravity.");
+        // Removing particles is impossible with variational particles, and
+        // collision kicks are not part of the variational equations.
+        if (collision != CollisionDetection::None && collision_resolution != CollisionResolution::Halt)
+            issues.emplace_back("MEGNO only works without collisions or with the 'Halt simulation' resolution.");
+        // Open boundaries remove particles; the variational gravity ignores ghost boxes.
+        if (boundary.type != BoundaryCondition::None)
+            issues.emplace_back("MEGNO does not support boundary conditions.");
+    }
+
     for (auto const [i, body] : std::views::enumerate(bodies))
     {
         auto const label = body.name.empty() ? std::format("Body #{}", i) : std::format("Body #{} ({})", i, body.name);
