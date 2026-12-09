@@ -270,7 +270,7 @@ json Application::save_gui_state() const
         { "selected", m_viewport.selected ? json(*m_viewport.selected) : json(nullptr) },
         { "playback",
             { { "speed", m_speed }, { "maxSpeed", m_max_speed }, { "stopAtEnabled", m_stop_at_enabled },
-                { "stopAt", m_stop_at } } },
+                { "stopAt", m_stop_at }, { "pauseOnSingleParticle", m_pause_on_single_particle } } },
         { "diagnostics",
             { { "time", std::move(time) }, { "log10EnergyError", std::move(energy) },
                 { "log10AngularMomentumError", std::move(angular_momentum) } } },
@@ -309,6 +309,7 @@ void Application::load_gui_state(json const& state)
         read(*it, "maxSpeed", m_max_speed);
         read(*it, "stopAtEnabled", m_stop_at_enabled);
         read(*it, "stopAt", m_stop_at);
+        read(*it, "pauseOnSingleParticle", m_pause_on_single_particle);
     }
     if (auto const it = state.find("diagnostics"); it != state.end())
     {

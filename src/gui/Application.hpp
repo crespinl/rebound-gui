@@ -156,6 +156,7 @@ private:
     bool m_backward = false; // integrate backward in time (negative timestep)
     bool m_stop_at_enabled = false;
     double m_stop_at = 100.0;
+    bool m_pause_on_single_particle = true;
     double m_measured_speed = 0.0;
     std::optional<double> m_pending_frame_target; // used while recording a video
     std::optional<double> m_playback_clock;      // simulated time the display should have reached

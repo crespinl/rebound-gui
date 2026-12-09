@@ -184,6 +184,7 @@ void Application::advance()
     auto& sim = *m_simulation;
     auto const& io = ImGui::GetIO();
     double const t0 = sim.time();
+    std::size_t const n0 = sim.size();
     double const direction = m_backward ? -1.0 : 1.0;
     // Capped: after a long frame (e.g. a file dialog was open), the simulation
     // does not try to catch up.
@@ -278,6 +279,13 @@ void Application::advance()
         m_running = false;
         log(LogMessage::Level::Warning,
             std::format("{} at t = {}.", Simulation::describe_status(sim.status()), sim.time()));
+    }
+    // Only on the transition, so that the user can still resume with a single particle.
+    if (m_pause_on_single_particle && n0 > 1 && sim.size() <= 1)
+    {
+        m_running = false;
+        log(LogMessage::Level::Info,
+            std::format("Paused: {} particle{} left at t = {}.", sim.size(), sim.size() == 1 ? "" : "s", sim.time()));
     }
     check_timestep();
     sample_diagnostics();
@@ -703,6 +711,8 @@ void Application::draw_control_panel()
         ImGui::BeginDisabled(!m_stop_at_enabled);
         widgets::input_double("##stopAt", m_stop_at, time_unit());
         ImGui::EndDisabled();
+        ImGui::Checkbox("Pause when <= 1 particle left", &m_pause_on_single_particle);
+        ImGui::SetItemTooltip("Pause the simulation when collisions or escapes leave at most one particle.");
     }
 
     if (m_simulation)
