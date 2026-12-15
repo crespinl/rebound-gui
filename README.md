@@ -4,6 +4,8 @@ A graphical interface for the [REBOUND](https://github.com/hannorein/rebound) N-
 simulation without writing code, watch and control it in real time, then export the data, a video, or the
 equivalent REBOUND Python/C code.
 
+![Demo image](assets/demo.png)
+
 ## Building
 
 Requirements: CMake ≥ 3.24, a C++23 compiler (GCC 14+, Clang 18+, MSVC 17.10+), OpenGL, and on Linux the
