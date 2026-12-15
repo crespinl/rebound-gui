@@ -165,6 +165,13 @@ public:
     double lyapunov() const;
     // Removing particles is impossible while variational equations are integrated.
     bool can_remove_particles() const { return m_sim->N_var == 0; }
+    // Remove a particle (after a full synchronization). Returns false if it
+    // could not be removed.
+    bool remove_particle(std::size_t index);
+
+    // Number of IAS15 steps whose predictor-corrector iteration did not
+    // converge (a sign of a too large timestep), if IAS15 is used.
+    std::optional<std::uint64_t> ias15_iterations_max_exceeded() const;
 
     std::string_view name_of(std::size_t index) const;
     Color color_of(std::size_t index) const;
@@ -195,6 +202,10 @@ private:
     };
 
     explicit Simulation(reb_simulation* sim);
+
+    // Synchronize the particles, also with WHFast's keep_unsynchronized
+    // option (needed before changing the timestep or the particles).
+    void synchronize_fully();
 
     // MERCURIUS computes its switching radii (dcrit) from the signed timestep:
     // when they are (re)computed during a backward integration, the velocity

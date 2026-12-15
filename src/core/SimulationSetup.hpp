@@ -68,7 +68,7 @@ inline constexpr std::array integrator_descriptions {
         "Time-reversible hybrid integrator. Handles close encounters and close pericenter passages.", true,
         false }, // REBOUND's TRACE encounter step only integrates forward
     IntegratorDescription { IntegratorType::Leapfrog, "Leapfrog", "leapfrog",
-        "Second order symplectic, fixed timestep. Simple, good for large N with softening.", true, true },
+        "Symplectic (order 2, 4, 6 or 8), fixed timestep. Simple, good for large N with softening.", true, true },
     IntegratorDescription { IntegratorType::BS, "Bulirsch-Stoer", "bs",
         "Adaptive Gragg-Bulirsch-Stoer. Accuracy set by relative/absolute tolerances.", false, true },
 };
@@ -99,6 +99,57 @@ inline constexpr std::array whfast_coordinate_names { "Jacobi", "Democratic heli
 inline constexpr std::array whfast_coordinate_code_names { "jacobi", "democraticheliocentric", "whds", "barycentric" };
 inline constexpr std::array whfast_corrector_orders { 0u, 3u, 5u, 7u, 11u, 17u };
 
+// WHFast kernels (Rein, Tamayo & Brown 2019; values match REBOUND's enum).
+enum class WHFastKernel
+{
+    Default = 0,      // standard kick
+    ModifiedKick = 1, // exact modified kick
+    Composition = 2,  // composition kernel (Wisdom et al. 1996)
+    Lazy = 3,         // lazy implementer's modified kick
+};
+
+inline constexpr std::array whfast_kernel_names { "Default (kick)", "Modified kick", "Composition", "Lazy implementer" };
+inline constexpr std::array whfast_kernel_code_names { "default", "modifiedkick", "composition", "lazy" };
+
+inline constexpr std::array leapfrog_orders { 2u, 4u, 6u, 8u };
+
+// MERCURIUS changeover function L between the WHFast and IAS15 parts.
+enum class MercuriusSwitching
+{
+    Mercury,  // polynomial of the MERCURY code (REBOUND's default)
+    Infinity, // infinitely differentiable
+    C4,       // Hernandez (2019)
+    C5,       // Hernandez (2019)
+};
+
+inline constexpr std::array mercurius_switching_names { "MERCURY (default)", "Infinitely differentiable",
+    "C4 (Hernandez 2019)", "C5 (Hernandez 2019)" };
+// REBOUND function implementing each switching function.
+inline constexpr std::array mercurius_switching_functions { "reb_integrator_mercurius_L_mercury",
+    "reb_integrator_mercurius_L_infinity", "reb_integrator_mercurius_L_C4", "reb_integrator_mercurius_L_C5" };
+
+// How TRACE integrates close pericenter passages (values match REBOUND's enum).
+enum class TracePeriMode
+{
+    PartialBS = 0, // only the Kepler part with Bulirsch-Stoer
+    FullBS = 1,    // the whole step with Bulirsch-Stoer (REBOUND's default)
+    FullIAS15 = 2, // the whole step with IAS15
+};
+
+inline constexpr std::array trace_peri_mode_names { "Partial BS", "Full BS (default)", "Full IAS15" };
+inline constexpr std::array trace_peri_mode_code_names { "partial_bs", "full_bs", "full_ias15" };
+
+// TRACE's test for close pericenter passages.
+enum class TracePeriSwitching
+{
+    Default, // timescale criterion (Pham, Rein & Spiegel 2024), uses peri_crit_eta
+    None,    // never flag pericenter passages
+};
+
+inline constexpr std::array trace_peri_switching_names { "Default (timescale)", "None" };
+inline constexpr std::array trace_peri_switching_functions { "reb_integrator_trace_switch_peri_default",
+    "reb_integrator_trace_switch_peri_none" };
+
 struct IntegratorSettings
 {
     IntegratorType type = IntegratorType::IAS15;
@@ -113,13 +164,32 @@ struct IntegratorSettings
     unsigned whfast_corrector = 0;
     WHFastCoordinates whfast_coordinates = WHFastCoordinates::Jacobi;
     bool whfast_safe_mode = true;
+    WHFastKernel whfast_kernel = WHFastKernel::Default;
+    bool whfast_corrector2 = false; // second corrector (C2 of Wisdom et al. 1996)
+    // Synchronize a copy of the particles, so that outputs do not change the
+    // integration (bit-wise reproducibility). Needs safe mode off.
+    bool whfast_keep_unsynchronized = false;
 
     // MERCURIUS / TRACE
     double hybrid_r_crit_hill = 3.0;
 
+    // MERCURIUS
+    bool mercurius_safe_mode = true;
+    MercuriusSwitching mercurius_switching = MercuriusSwitching::Mercury;
+
+    // TRACE
+    TracePeriMode trace_peri_mode = TracePeriMode::FullBS;
+    TracePeriSwitching trace_peri_switching = TracePeriSwitching::Default;
+    double trace_peri_crit_eta = 1.0;
+
+    // Leapfrog
+    unsigned leapfrog_order = 2;
+
     // Bulirsch-Stoer
     double bs_eps_rel = 1e-9;
     double bs_eps_abs = 1e-9;
+    double bs_min_dt = 0.0; // 0 = no limit
+    double bs_max_dt = 0.0; // 0 = no limit
 
     friend bool operator==(IntegratorSettings const&, IntegratorSettings const&) = default;
 };

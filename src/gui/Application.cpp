@@ -725,6 +725,17 @@ void Application::draw_control_panel()
         ImGui::Text("Steps done: %llu", static_cast<unsigned long long>(r.steps_done));
         ImGui::Text("Timestep: %.6g (last: %.6g)", r.dt, r.dt_last_done);
         ImGui::Text("Wall time per step: %.3g us", m_simulation->seconds_per_step() * 1e6);
+        if (auto const not_converged = m_simulation->ias15_iterations_max_exceeded())
+        {
+            if (*not_converged > 0)
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Non-converged steps: %llu",
+                    static_cast<unsigned long long>(*not_converged));
+            else
+                ImGui::Text("Non-converged steps: 0");
+            ImGui::SetItemTooltip("IAS15 steps whose predictor-corrector iteration did not converge. A few are "
+                                  "harmless; many mean the timestep is too large (lower epsilon or check the "
+                                  "minimum timestep).");
+        }
         ImGui::Text("Particles: %zu", r.N);
 
         ImGui::Spacing();
@@ -928,9 +939,8 @@ void Application::draw_particles_panel()
         ImGui::EndDisabled();
         if (!sim.can_remove_particles())
             ImGui::SetItemTooltip("REBOUND cannot remove particles while it integrates variational equations (MEGNO).");
-        if (remove)
+        if (remove && sim.remove_particle(i))
         {
-            reb_simulation_remove_particle(&sim.raw(), i);
             m_viewport.selected.reset();
             m_viewport.clear_trails();
             if (m_viewport.followed_particle >= sim.size())

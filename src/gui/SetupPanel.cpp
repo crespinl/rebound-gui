@@ -169,23 +169,82 @@ bool draw_integrator(SimulationSetup& setup)
         help_marker("Correctors improve accuracy, but they are applied at every synchronization: with safe mode on, "
                    "or with frequent outputs and trails, each step becomes much slower (about 30x for 11th order). "
                    "Use them with safe mode off and infrequent outputs.");
+        changed |= ImGui::Checkbox("Second corrector", &s.whfast_corrector2);
+        help_marker("Second symplectic corrector (C2 of Wisdom et al. 1996), applied at synchronizations like "
+                   "the first one.");
         changed |= enum_combo("Coordinates", s.whfast_coordinates, whfast_coordinate_names);
+        changed |= enum_combo("Kernel", s.whfast_kernel, whfast_kernel_names);
+        help_marker("Kernel method (Rein, Tamayo & Brown 2019). The modified kick and composition kernels reduce "
+                   "the error from the interaction between planets, at the cost of more force evaluations. "
+                   "Non-default kernels need Jacobi coordinates.");
         changed |= ImGui::Checkbox("Safe mode", &s.whfast_safe_mode);
         help_marker("Synchronizes after every step. Disable for speed only if you do not modify particles "
                    "between steps.");
+        ImGui::BeginDisabled(s.whfast_safe_mode);
+        changed |= ImGui::Checkbox("Keep unsynchronized", &s.whfast_keep_unsynchronized);
+        ImGui::EndDisabled();
+        help_marker("Synchronize a copy of the particles for outputs (display, trails, CSV) and continue from the "
+                   "unsynchronized state: outputs no longer change the integration, which stays bit-wise "
+                   "reproducible. Needs safe mode off.");
+        if (s.whfast_safe_mode && s.whfast_keep_unsynchronized)
+        {
+            s.whfast_keep_unsynchronized = false; // incompatible, see REBOUND's documentation
+            changed = true;
+        }
         break;
     }
     case IntegratorType::Mercurius:
-    case IntegratorType::TRACE:
         changed |= input_double("Critical radius (Hill radii)", s.hybrid_r_crit_hill, {}, "%.4g");
         help_marker("Close encounters within this many Hill radii are integrated with a high order scheme.");
+        changed |= enum_combo("Switching function", s.mercurius_switching, mercurius_switching_names);
+        help_marker("Changeover function L between the WHFast and IAS15 parts of the Hamiltonian, as a function of "
+                   "the distance relative to the critical radius. Smoother functions (C4, C5, infinitely "
+                   "differentiable) can improve energy conservation during encounters.");
+        changed |= ImGui::Checkbox("Safe mode", &s.mercurius_safe_mode);
+        help_marker("Synchronizes after every step. Disable for speed only if you do not modify particles "
+                   "between steps.");
+        break;
+    case IntegratorType::TRACE:
+        changed |= input_double("Critical radius (Hill radii)", s.hybrid_r_crit_hill, {}, "%.4g");
+        help_marker("Close encounters between non-central bodies within this many (modified) Hill radii are "
+                   "integrated with Bulirsch-Stoer.");
+        changed |= enum_combo("Pericenter switching", s.trace_peri_switching, trace_peri_switching_names);
+        help_marker("Test that flags close pericenter passages around the central body. None: never flag them "
+                   "(only encounters between non-central bodies switch the integrator).");
+        ImGui::BeginDisabled(s.trace_peri_switching == TracePeriSwitching::None);
+        changed |= input_double("Pericenter eta", s.trace_peri_crit_eta, {}, "%.4g");
+        help_marker("A pericenter passage is flagged when the timestep is larger than eta times a timescale "
+                   "derived from the heliocentric orbit (Pham, Rein & Spiegel 2024). Smaller values flag fewer "
+                   "passages. Default 1.");
+        changed |= enum_combo("Pericenter integration", s.trace_peri_mode, trace_peri_mode_names);
+        help_marker("How flagged pericenter passages are integrated. Partial BS: only the Kepler part with "
+                   "Bulirsch-Stoer. Full BS / Full IAS15: the whole step with Bulirsch-Stoer or IAS15.");
+        ImGui::EndDisabled();
         break;
     case IntegratorType::BS:
         changed |= input_double("Relative tolerance", s.bs_eps_rel, {}, "%.3g");
         changed |= input_double("Absolute tolerance", s.bs_eps_abs, {}, "%.3g");
+        changed |= input_double("Minimum timestep", s.bs_min_dt, time);
+        help_marker("0 = no minimum. REBOUND logs a warning each time it limits the timestep.");
+        changed |= input_double("Maximum timestep", s.bs_max_dt, time);
+        help_marker("0 = no maximum. A maximum keeps outputs and trails smooth when the timestep would grow large. "
+                   "REBOUND logs a warning each time it limits the timestep.");
         break;
     case IntegratorType::Leapfrog:
+    {
+        int order = static_cast<int>(
+            std::ranges::find(leapfrog_orders, s.leapfrog_order) - leapfrog_orders.begin());
+        static constexpr std::array order_names { "2nd order", "4th order (Yoshida)", "6th order",
+            "8th order (Blanes & Casas)" };
+        if (ImGui::Combo("Order", &order, order_names.data(), static_cast<int>(order_names.size())))
+        {
+            s.leapfrog_order = leapfrog_orders[static_cast<std::size_t>(order)];
+            changed = true;
+        }
+        help_marker("Higher orders need more force evaluations per step (1, 3, 9 and 17). Some of their substeps "
+                   "move particles backward, so collisions may be missed.");
         break;
+    }
     }
     return changed;
 }

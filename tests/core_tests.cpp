@@ -407,6 +407,18 @@ void setup_json_round_trip()
         setup.integrator.ias15_adaptive_mode = Ias15AdaptiveMode::Aarseth85;
         setup.collision_resolution = CollisionResolution::HardSphere;
         setup.chaos = { .megno = true, .seed = 42 };
+        auto& i = setup.integrator;
+        i.whfast_kernel = WHFastKernel::Lazy;
+        i.whfast_corrector2 = true;
+        i.whfast_keep_unsynchronized = true;
+        i.mercurius_safe_mode = false;
+        i.mercurius_switching = MercuriusSwitching::C5;
+        i.trace_peri_mode = TracePeriMode::FullIAS15;
+        i.trace_peri_switching = TracePeriSwitching::None;
+        i.trace_peri_crit_eta = 0.5;
+        i.leapfrog_order = 6;
+        i.bs_min_dt = 1e-6;
+        i.bs_max_dt = 0.25;
         nlohmann::json const j = setup;
         // Through text, as in a file.
         auto const back = nlohmann::json::parse(j.dump()).get<SimulationSetup>();
@@ -661,6 +673,232 @@ void megno_indicators()
     check(c_code.contains("reb_simulation_init_megno_seed(r, 0);"), "C export initializes MEGNO");
 }
 
+void integrator_options()
+{
+    auto const no_errors = [](Simulation& sim) {
+        auto const messages = sim.drain_messages();
+        return std::ranges::none_of(messages, [](LogMessage const& m) { return m.level == LogMessage::Level::Error; });
+    };
+    auto make = [](auto modify) {
+        auto setup = star_and_planets(3, 1.6);
+        setup.chaos.megno = false;
+        modify(setup.integrator);
+        check(setup.validate().empty(), "options validate");
+        return std::pair { setup, Simulation::create(setup) };
+    };
+
+    // Every option reaches REBOUND, survives a REBOUND file, and integrates.
+    auto const path = temp_path("integrator_options.bin");
+    {
+        auto [setup, sim] = make([](IntegratorSettings& i) {
+            i.type = IntegratorType::WHFast;
+            i.whfast_kernel = WHFastKernel::ModifiedKick;
+            i.whfast_corrector = 5;
+            i.whfast_corrector2 = true;
+            i.whfast_safe_mode = false;
+            i.whfast_keep_unsynchronized = true;
+        });
+        check(sim.has_value(), "WHFast with options builds");
+        if (sim)
+        {
+            auto const* whfast = static_cast<reb_integrator_whfast_state const*>(sim->raw().integrator.state);
+            check(whfast->kernel == 1 && whfast->corrector2 == 1 && whfast->keep_unsynchronized == 1,
+                "WHFast options applied");
+            sim->step(100);
+            check(no_errors(*sim), "WHFast with options integrates");
+            check(sim->save_snapshot(path, true).has_value(), "WHFast snapshot saved");
+            auto const loaded = Simulation::load_from_file(path);
+            check(loaded && loaded->setup.integrator == setup.integrator, "WHFast options read from file");
+        }
+    }
+    {
+        auto [setup, sim] = make([](IntegratorSettings& i) {
+            i.type = IntegratorType::Mercurius;
+            i.dt = 0.01;
+            i.mercurius_safe_mode = false;
+            i.mercurius_switching = MercuriusSwitching::Infinity;
+        });
+        check(sim.has_value(), "MERCURIUS with options builds");
+        if (sim)
+        {
+            auto const* mercurius = static_cast<reb_integrator_mercurius_state const*>(sim->raw().integrator.state);
+            check(mercurius->safe_mode == 0 && mercurius->L == reb_integrator_mercurius_L_infinity,
+                "MERCURIUS options applied");
+            sim->step(100);
+            check(no_errors(*sim), "MERCURIUS with options integrates");
+            // Function pointers are not in REBOUND's binary format: restored from the setup.
+            std::vector<std::string> notes;
+            auto const copy = Simulation::deserialize(sim->serialize(), setup, notes);
+            check(copy && static_cast<reb_integrator_mercurius_state const*>(copy->raw().integrator.state)->L
+                    == reb_integrator_mercurius_L_infinity,
+                "MERCURIUS switching function restored");
+            check(sim->save_snapshot(path, true).has_value(), "MERCURIUS snapshot saved");
+            auto const loaded = Simulation::load_from_file(path);
+            check(loaded && !loaded->setup.integrator.mercurius_safe_mode
+                    && loaded->setup.integrator.mercurius_switching == MercuriusSwitching::Mercury
+                    && std::ranges::any_of(loaded->notes, [](auto const& n) { return n.contains("switching"); }),
+                "MERCURIUS options read from file, switching function reported");
+        }
+    }
+    {
+        auto [setup, sim] = make([](IntegratorSettings& i) {
+            i.type = IntegratorType::TRACE;
+            i.dt = 0.01;
+            i.trace_peri_mode = TracePeriMode::PartialBS;
+            i.trace_peri_switching = TracePeriSwitching::None;
+            i.trace_peri_crit_eta = 0.5;
+        });
+        check(sim.has_value(), "TRACE with options builds");
+        if (sim)
+        {
+            auto const* trace = static_cast<reb_integrator_trace_state const*>(sim->raw().integrator.state);
+            check(trace->peri_mode == 0 && trace->peri_crit_eta == 0.5
+                    && trace->S_peri == reb_integrator_trace_switch_peri_none,
+                "TRACE options applied");
+            sim->step(100);
+            check(no_errors(*sim), "TRACE with options integrates");
+            std::vector<std::string> notes;
+            auto const copy = Simulation::deserialize(sim->serialize(), setup, notes);
+            check(copy && static_cast<reb_integrator_trace_state const*>(copy->raw().integrator.state)->S_peri
+                    == reb_integrator_trace_switch_peri_none,
+                "TRACE pericenter switching restored");
+        }
+    }
+    for (auto const order : leapfrog_orders)
+    {
+        auto [setup, sim] = make([order](IntegratorSettings& i) {
+            i.type = IntegratorType::Leapfrog;
+            i.dt = 0.01;
+            i.leapfrog_order = order;
+        });
+        check(sim.has_value(), "Leapfrog builds");
+        if (!sim)
+            continue;
+        sim->advance_to(10.0, 10s);
+        check(no_errors(*sim), std::format("Leapfrog order {} integrates", order));
+        // Higher orders conserve energy better at the same timestep.
+        std::println("    leapfrog order {}: |dE/E0| = {:.3e}", order, sim->relative_energy_error());
+        if (order == 8)
+            check(sim->relative_energy_error() < 1e-10, "8th order leapfrog is accurate");
+    }
+    {
+        auto [setup, sim] = make([](IntegratorSettings& i) {
+            i.type = IntegratorType::BS;
+            i.dt = 0.01;
+            i.bs_max_dt = 0.02;
+        });
+        check(sim.has_value(), "BS with options builds");
+        if (sim)
+        {
+            sim->step(50);
+            check(no_errors(*sim), "BS with options integrates");
+            check(std::abs(sim->raw().dt) <= 0.02, "BS maximum timestep respected");
+            check(sim->save_snapshot(path, true).has_value(), "BS snapshot saved");
+            auto const loaded = Simulation::load_from_file(path);
+            check(loaded && loaded->setup.integrator.bs_max_dt == 0.02, "BS options read from file");
+        }
+    }
+    std::filesystem::remove(path);
+
+    // keep_unsynchronized: outputs (synchronizations after each batch) do not
+    // change the integration.
+    {
+        auto keep = [](IntegratorSettings& i) {
+            i.type = IntegratorType::WHFast;
+            i.whfast_safe_mode = false;
+            i.whfast_keep_unsynchronized = true;
+            i.whfast_corrector = 11;
+        };
+        auto [setup_a, a] = make(keep);
+        auto [setup_b, b] = make(keep);
+        check(a && b, "keep unsynchronized builds");
+        if (a && b)
+        {
+            a->step(1000);
+            for (int k = 0; k < 100; ++k)
+                b->step(10);
+            check(same_particles(*a, *b), "keep unsynchronized: bit-wise identical with frequent outputs");
+
+            // Going backward needs a real synchronization first.
+            auto [setup_c, c] = make(keep);
+            auto const initial = std::vector(c->particles().begin(), c->particles().end());
+            c->step(500);
+            check(c->set_backward(true), "keep unsynchronized can integrate backward");
+            c->step(500);
+            double max_error = 0.0;
+            for (auto const [p, q] : std::views::zip(initial, c->particles()))
+                max_error = std::max({ max_error, std::abs(p.x - q.x), std::abs(p.y - q.y), std::abs(p.vx - q.vx) });
+            check(max_error < 1e-9, std::format("forward then backward returns to the start ({:.2e})", max_error));
+            check(no_errors(*c), "no REBOUND error going backward");
+        }
+    }
+
+    // Combinations REBOUND rejects are reported by the setup validation.
+    auto const rejected = [](auto modify) {
+        auto setup = star_and_planets(1, 2.0);
+        modify(setup);
+        return !setup.validate().empty();
+    };
+    check(rejected([](SimulationSetup& s) {
+        s.chaos.megno = false;
+        s.integrator.type = IntegratorType::WHFast;
+        s.integrator.whfast_kernel = WHFastKernel::Composition;
+        s.integrator.whfast_coordinates = WHFastCoordinates::DemocraticHeliocentric;
+    }),
+        "non-default kernel needs Jacobi coordinates");
+    check(rejected([](SimulationSetup& s) {
+        s.chaos.megno = false;
+        s.integrator.type = IntegratorType::WHFast;
+        s.integrator.whfast_keep_unsynchronized = true;
+    }),
+        "keep unsynchronized needs safe mode off");
+    check(rejected([](SimulationSetup& s) {
+        s.integrator.type = IntegratorType::WHFast;
+        s.integrator.whfast_corrector2 = true;
+    }),
+        "MEGNO rejects the second corrector");
+    check(rejected([](SimulationSetup& s) {
+        s.chaos.megno = false;
+        s.integrator.type = IntegratorType::Leapfrog;
+        s.integrator.leapfrog_order = 3;
+    }),
+        "unsupported leapfrog order rejected");
+    check(rejected([](SimulationSetup& s) {
+        s.chaos.megno = false;
+        s.integrator.type = IntegratorType::BS;
+        s.integrator.bs_min_dt = 1.0;
+        s.integrator.bs_max_dt = 0.1;
+    }),
+        "BS minimum timestep above maximum rejected");
+    check(rejected([](SimulationSetup& s) {
+        s.chaos.megno = false;
+        s.integrator.type = IntegratorType::TRACE;
+        s.integrator.trace_peri_crit_eta = 0.0;
+    }),
+        "TRACE eta must be positive");
+
+    // Code export.
+    auto setup = star_and_planets(2, 1.6);
+    setup.chaos.megno = false;
+    setup.integrator.type = IntegratorType::Mercurius;
+    setup.integrator.mercurius_switching = MercuriusSwitching::C4;
+    check(export_c(setup).contains("mercurius->L = reb_integrator_mercurius_L_C4;"), "C exports the switching function");
+    check(export_python(setup).contains("rebound.clibrebound.reb_integrator_mercurius_L_C4"),
+        "Python exports the switching function");
+    setup.integrator.type = IntegratorType::TRACE;
+    setup.integrator.trace_peri_switching = TracePeriSwitching::None;
+    setup.integrator.trace_peri_mode = TracePeriMode::FullIAS15;
+    auto const c_trace = export_c(setup);
+    check(c_trace.contains("trace->S_peri = reb_integrator_trace_switch_peri_none;")
+            && c_trace.contains("trace->peri_mode = REB_INTEGRATOR_TRACE_PERIMODE_FULL_IAS15;"),
+        "C exports TRACE options");
+    check(export_python(setup).contains("sim.integrator.peri_mode = \"full_ias15\""), "Python exports TRACE options");
+    setup.integrator.type = IntegratorType::Leapfrog;
+    setup.integrator.leapfrog_order = 8;
+    check(export_python(setup).contains("sim.integrator.order = 8") && export_c(setup).contains("leapfrog->order = 8;"),
+        "leapfrog order exported");
+}
+
 void boundary_conditions()
 {
     // Same scenario as REBOUND's test_boundary.py (massless particles).
@@ -739,6 +977,7 @@ int run_tests()
         { "invalid projects", invalid_projects },
         { "boundary conditions", boundary_conditions },
         { "MEGNO and Lyapunov exponent", megno_indicators },
+        { "integrator options", integrator_options },
     };
     for (auto const& [name, test] : tests)
     {

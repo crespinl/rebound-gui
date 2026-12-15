@@ -60,6 +60,47 @@ std::vector<std::string> SimulationSetup::validate() const
     if (softening < 0.0)
         issues.emplace_back("The softening length cannot be negative.");
 
+    // Integrator options (same rules as REBOUND, checked before it reports errors).
+    switch (integrator.type)
+    {
+    case IntegratorType::IAS15:
+        if (!(integrator.ias15_epsilon >= 0.0))
+            issues.emplace_back("IAS15's epsilon cannot be negative.");
+        if (!(integrator.ias15_min_dt >= 0.0))
+            issues.emplace_back("IAS15's minimum timestep cannot be negative.");
+        break;
+    case IntegratorType::WHFast:
+        if (!std::ranges::contains(whfast_corrector_orders, integrator.whfast_corrector))
+            issues.emplace_back("WHFast's symplectic corrector must be of order 0, 3, 5, 7, 11 or 17.");
+        if (integrator.whfast_corrector != 0 && integrator.whfast_coordinates == WHFastCoordinates::WHDS)
+            issues.emplace_back("WHFast's symplectic correctors do not support WHDS coordinates.");
+        if (integrator.whfast_kernel != WHFastKernel::Default && integrator.whfast_coordinates != WHFastCoordinates::Jacobi)
+            issues.emplace_back("WHFast's non-default kernels need Jacobi coordinates.");
+        if (integrator.whfast_keep_unsynchronized && integrator.whfast_safe_mode)
+            issues.emplace_back("WHFast's 'keep unsynchronized' option needs safe mode off.");
+        break;
+    case IntegratorType::TRACE:
+        if (integrator.trace_peri_switching == TracePeriSwitching::Default && !(integrator.trace_peri_crit_eta > 0.0))
+            issues.emplace_back("TRACE's pericenter criterion (eta) must be positive.");
+        [[fallthrough]];
+    case IntegratorType::Mercurius:
+        if (!(integrator.hybrid_r_crit_hill > 0.0))
+            issues.emplace_back("The critical radius (in Hill radii) must be positive.");
+        break;
+    case IntegratorType::Leapfrog:
+        if (!std::ranges::contains(leapfrog_orders, integrator.leapfrog_order))
+            issues.emplace_back("Leapfrog's order must be 2, 4, 6 or 8.");
+        break;
+    case IntegratorType::BS:
+        if (!(integrator.bs_eps_rel >= 0.0) || !(integrator.bs_eps_abs >= 0.0))
+            issues.emplace_back("Bulirsch-Stoer's tolerances cannot be negative.");
+        if (!(integrator.bs_min_dt >= 0.0) || !(integrator.bs_max_dt >= 0.0))
+            issues.emplace_back("Bulirsch-Stoer's minimum and maximum timesteps cannot be negative (0 = no limit).");
+        else if (integrator.bs_min_dt > 0.0 && integrator.bs_max_dt > 0.0 && integrator.bs_min_dt > integrator.bs_max_dt)
+            issues.emplace_back("Bulirsch-Stoer's minimum timestep is larger than its maximum timestep.");
+        break;
+    }
+
     if (integrator.type == IntegratorType::Mercurius && collision == CollisionDetection::Line)
         issues.emplace_back("MERCURIUS only supports the 'Direct' collision search.");
     if (collision != CollisionDetection::None
@@ -100,6 +141,10 @@ std::vector<std::string> SimulationSetup::validate() const
             issues.emplace_back("MEGNO with WHFast needs Jacobi coordinates.");
         if (t == IntegratorType::WHFast && !integrator.whfast_safe_mode)
             issues.emplace_back("MEGNO with WHFast needs safe mode.");
+        if (t == IntegratorType::WHFast && integrator.whfast_kernel != WHFastKernel::Default)
+            issues.emplace_back("MEGNO with WHFast needs the default kernel.");
+        if (t == IntegratorType::WHFast && integrator.whfast_corrector2)
+            issues.emplace_back("MEGNO with WHFast does not support the second corrector.");
         if (gravity == GravityMode::Compensated && t != IntegratorType::WHFast)
             issues.emplace_back("MEGNO needs basic gravity: REBOUND has no compensated variational gravity.");
         // Removing particles is impossible with variational particles, and

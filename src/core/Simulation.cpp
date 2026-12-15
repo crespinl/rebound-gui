@@ -39,6 +39,35 @@ bool supports_compensated_gravity(IntegratorType type)
     return type == IntegratorType::IAS15 || type == IntegratorType::Leapfrog || type == IntegratorType::BS;
 }
 
+std::string_view current_integrator_name(reb_simulation const& r)
+{
+    return r.integrator.name ? std::string_view(r.integrator.name) : std::string_view {};
+}
+
+// REBOUND functions behind the switching options, in the order of the enums
+// (and of the function names in SimulationSetup.hpp, used by code export).
+using MercuriusL = double (*)(reb_simulation const*, double, double);
+constexpr std::array<MercuriusL, 4> mercurius_switching_pointers { reb_integrator_mercurius_L_mercury,
+    reb_integrator_mercurius_L_infinity, reb_integrator_mercurius_L_C4, reb_integrator_mercurius_L_C5 };
+using TraceSPeri = int (*)(reb_simulation*, std::size_t);
+constexpr std::array<TraceSPeri, 2> trace_peri_switching_pointers { reb_integrator_trace_switch_peri_default,
+    reb_integrator_trace_switch_peri_none };
+
+// Function pointers of the integrator state (not saved in REBOUND files).
+void apply_integrator_functions(reb_simulation& r, IntegratorSettings const& s)
+{
+    void* state = r.integrator.state;
+    if (!state || current_integrator_name(r) != integrator_description(s.type).rebound_name)
+        return;
+    if (s.type == IntegratorType::Mercurius)
+        static_cast<reb_integrator_mercurius_state*>(state)->L
+            = mercurius_switching_pointers[static_cast<std::size_t>(s.mercurius_switching)];
+    else if (s.type == IntegratorType::TRACE)
+        // NULL is REBOUND's default; set it explicitly anyway.
+        static_cast<reb_integrator_trace_state*>(state)->S_peri
+            = trace_peri_switching_pointers[static_cast<std::size_t>(s.trace_peri_switching)];
+}
+
 void apply_integrator(reb_simulation& r, IntegratorSettings const& s)
 {
     auto const& desc = integrator_description(s.type);
@@ -63,24 +92,40 @@ void apply_integrator(reb_simulation& r, IntegratorSettings const& s)
         whfast->corrector = s.whfast_corrector;
         whfast->coordinates = static_cast<decltype(whfast->coordinates)>(s.whfast_coordinates);
         whfast->safe_mode = s.whfast_safe_mode ? 1 : 0;
+        whfast->kernel = static_cast<decltype(whfast->kernel)>(s.whfast_kernel);
+        whfast->corrector2 = s.whfast_corrector2 ? 1 : 0;
+        whfast->keep_unsynchronized = s.whfast_keep_unsynchronized ? 1 : 0;
         break;
     }
     case IntegratorType::Mercurius:
-        static_cast<reb_integrator_mercurius_state*>(state)->r_crit_hill = s.hybrid_r_crit_hill;
+    {
+        auto* mercurius = static_cast<reb_integrator_mercurius_state*>(state);
+        mercurius->r_crit_hill = s.hybrid_r_crit_hill;
+        mercurius->safe_mode = s.mercurius_safe_mode ? 1 : 0;
         break;
+    }
     case IntegratorType::TRACE:
-        static_cast<reb_integrator_trace_state*>(state)->r_crit_hill = s.hybrid_r_crit_hill;
+    {
+        auto* trace = static_cast<reb_integrator_trace_state*>(state);
+        trace->r_crit_hill = s.hybrid_r_crit_hill;
+        trace->peri_mode = static_cast<decltype(trace->peri_mode)>(s.trace_peri_mode);
+        trace->peri_crit_eta = s.trace_peri_crit_eta;
         break;
+    }
     case IntegratorType::BS:
     {
         auto* bs = static_cast<reb_integrator_bs_state*>(state);
         bs->eps_rel = s.bs_eps_rel;
         bs->eps_abs = s.bs_eps_abs;
+        bs->min_dt = s.bs_min_dt;
+        bs->max_dt = s.bs_max_dt;
         break;
     }
     case IntegratorType::Leapfrog:
+        static_cast<reb_integrator_leapfrog_state*>(state)->order = s.leapfrog_order;
         break;
     }
+    apply_integrator_functions(r, s);
 }
 
 void apply_physics(reb_simulation& r, SimulationSetup const& setup)
@@ -168,6 +213,7 @@ std::optional<BoundarySettings> read_boundary(reb_simulation const& r)
 // Function pointers are not saved in REBOUND binary files.
 void restore_function_pointers(reb_simulation& r, SimulationSetup const& setup)
 {
+    apply_integrator_functions(r, setup.integrator);
     if (r.collision == reb_simulation::REB_COLLISION_NONE)
         return;
     switch (setup.collision_resolution)
@@ -236,22 +282,38 @@ std::optional<IntegratorSettings> read_integrator(reb_simulation const& r)
         s.whfast_corrector = whfast->corrector;
         s.whfast_coordinates = static_cast<WHFastCoordinates>(whfast->coordinates);
         s.whfast_safe_mode = whfast->safe_mode != 0;
+        s.whfast_kernel = static_cast<WHFastKernel>(whfast->kernel);
+        s.whfast_corrector2 = whfast->corrector2 != 0;
+        s.whfast_keep_unsynchronized = whfast->keep_unsynchronized != 0;
         break;
     }
     case IntegratorType::Mercurius:
-        s.hybrid_r_crit_hill = static_cast<reb_integrator_mercurius_state const*>(state)->r_crit_hill;
+    {
+        // The switching function is a function pointer: not in the file.
+        auto const* mercurius = static_cast<reb_integrator_mercurius_state const*>(state);
+        s.hybrid_r_crit_hill = mercurius->r_crit_hill;
+        s.mercurius_safe_mode = mercurius->safe_mode != 0;
         break;
+    }
     case IntegratorType::TRACE:
-        s.hybrid_r_crit_hill = static_cast<reb_integrator_trace_state const*>(state)->r_crit_hill;
+    {
+        auto const* trace = static_cast<reb_integrator_trace_state const*>(state);
+        s.hybrid_r_crit_hill = trace->r_crit_hill;
+        s.trace_peri_mode = static_cast<TracePeriMode>(trace->peri_mode);
+        s.trace_peri_crit_eta = trace->peri_crit_eta;
         break;
+    }
     case IntegratorType::BS:
     {
         auto const* bs = static_cast<reb_integrator_bs_state const*>(state);
         s.bs_eps_rel = bs->eps_rel;
         s.bs_eps_abs = bs->eps_abs;
+        s.bs_min_dt = bs->min_dt;
+        s.bs_max_dt = bs->max_dt;
         break;
     }
     case IntegratorType::Leapfrog:
+        s.leapfrog_order = static_cast<reb_integrator_leapfrog_state const*>(state)->order;
         break;
     }
     return s;
@@ -416,6 +478,13 @@ std::expected<Simulation::Loaded, std::string> Simulation::load_from_file(std::f
     if (auto integrator = read_integrator(*raw))
     {
         base.integrator = *integrator;
+        // Function pointers are not stored in REBOUND files.
+        if (integrator->type == IntegratorType::Mercurius)
+            notes.emplace_back("MERCURIUS's switching function is not stored in REBOUND files; using MERCURY's.");
+        if (integrator->type == IntegratorType::TRACE)
+            notes.emplace_back("TRACE's pericenter switching function is not stored in REBOUND files; using the "
+                               "default one.");
+        apply_integrator_functions(*raw, base.integrator);
     }
     else
     {
@@ -680,10 +749,41 @@ bool Simulation::set_backward(bool backward)
     // are synchronized after every batch, so only the sign of dt changes.
     // IAS15 must not extrapolate its predictor from the previous step, done
     // in the other direction.
-    reb_simulation_synchronize(m_sim.get());
+    synchronize_fully();
     m_sim->dt = -m_sim->dt;
     m_sim->dt_last_done = 0.0;
     return true;
+}
+
+void Simulation::synchronize_fully()
+{
+    // With keep_unsynchronized, WHFast only synchronizes a copy and continues
+    // from its unsynchronized state: turn it off for this synchronization.
+    reb_integrator_whfast_state* whfast = nullptr;
+    unsigned keep = 0;
+    if (current_integrator_name(*m_sim) == "whfast" && m_sim->integrator.state)
+    {
+        whfast = static_cast<reb_integrator_whfast_state*>(m_sim->integrator.state);
+        keep = std::exchange(whfast->keep_unsynchronized, 0u);
+    }
+    reb_simulation_synchronize(m_sim.get());
+    if (whfast)
+        whfast->keep_unsynchronized = keep;
+}
+
+bool Simulation::remove_particle(std::size_t index)
+{
+    if (index >= m_sim->N || !can_remove_particles())
+        return false;
+    synchronize_fully(); // the particle array must be the current state
+    return reb_simulation_remove_particle(m_sim.get(), index) == 0;
+}
+
+std::optional<std::uint64_t> Simulation::ias15_iterations_max_exceeded() const
+{
+    if (current_integrator_name(*m_sim) != "ias15" || !m_sim->integrator.state)
+        return std::nullopt;
+    return static_cast<reb_integrator_ias15_state const*>(m_sim->integrator.state)->iterations_max_exceeded;
 }
 
 std::string_view Simulation::describe_status(REB_STATUS status)

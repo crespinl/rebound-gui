@@ -78,6 +78,15 @@ EnumNames<Ias15AdaptiveMode> const adaptive_mode_names { { Ias15AdaptiveMode::In
 EnumNames<WHFastCoordinates> const coordinate_names { { WHFastCoordinates::Jacobi, "jacobi" },
     { WHFastCoordinates::DemocraticHeliocentric, "democraticheliocentric" }, { WHFastCoordinates::WHDS, "whds" },
     { WHFastCoordinates::Barycentric, "barycentric" } };
+EnumNames<WHFastKernel> const kernel_names { { WHFastKernel::Default, "default" },
+    { WHFastKernel::ModifiedKick, "modifiedkick" }, { WHFastKernel::Composition, "composition" },
+    { WHFastKernel::Lazy, "lazy" } };
+EnumNames<MercuriusSwitching> const switching_names { { MercuriusSwitching::Mercury, "mercury" },
+    { MercuriusSwitching::Infinity, "infinity" }, { MercuriusSwitching::C4, "C4" }, { MercuriusSwitching::C5, "C5" } };
+EnumNames<TracePeriMode> const peri_mode_names { { TracePeriMode::PartialBS, "partial_bs" },
+    { TracePeriMode::FullBS, "full_bs" }, { TracePeriMode::FullIAS15, "full_ias15" } };
+EnumNames<TracePeriSwitching> const peri_switching_names { { TracePeriSwitching::Default, "default" },
+    { TracePeriSwitching::None, "none" } };
 EnumNames<GravityMode> const gravity_names { { GravityMode::Basic, "basic" },
     { GravityMode::Compensated, "compensated" } };
 EnumNames<CollisionDetection> const collision_names { { CollisionDetection::None, "none" },
@@ -116,9 +125,20 @@ json integrator_to_json(IntegratorSettings const& s)
                 { "adaptiveMode", enum_name(s.ias15_adaptive_mode, adaptive_mode_names) } } },
         { "whfast",
             { { "corrector", s.whfast_corrector }, { "coordinates", enum_name(s.whfast_coordinates, coordinate_names) },
-                { "safeMode", s.whfast_safe_mode } } },
+                { "safeMode", s.whfast_safe_mode }, { "kernel", enum_name(s.whfast_kernel, kernel_names) },
+                { "corrector2", s.whfast_corrector2 }, { "keepUnsynchronized", s.whfast_keep_unsynchronized } } },
         { "hybrid", { { "rCritHill", s.hybrid_r_crit_hill } } },
-        { "bs", { { "epsRel", s.bs_eps_rel }, { "epsAbs", s.bs_eps_abs } } },
+        { "mercurius",
+            { { "safeMode", s.mercurius_safe_mode },
+                { "switching", enum_name(s.mercurius_switching, switching_names) } } },
+        { "trace",
+            { { "periMode", enum_name(s.trace_peri_mode, peri_mode_names) },
+                { "periSwitching", enum_name(s.trace_peri_switching, peri_switching_names) },
+                { "periCritEta", s.trace_peri_crit_eta } } },
+        { "leapfrog", { { "order", s.leapfrog_order } } },
+        { "bs",
+            { { "epsRel", s.bs_eps_rel }, { "epsAbs", s.bs_eps_abs }, { "minDt", s.bs_min_dt },
+                { "maxDt", s.bs_max_dt } } },
     };
 }
 
@@ -138,13 +158,31 @@ IntegratorSettings integrator_from_json(json const& j)
         read(*it, "corrector", s.whfast_corrector);
         read_enum(*it, "coordinates", s.whfast_coordinates, coordinate_names);
         read(*it, "safeMode", s.whfast_safe_mode);
+        read_enum(*it, "kernel", s.whfast_kernel, kernel_names);
+        read(*it, "corrector2", s.whfast_corrector2);
+        read(*it, "keepUnsynchronized", s.whfast_keep_unsynchronized);
     }
     if (auto const it = j.find("hybrid"); it != j.end())
         read(*it, "rCritHill", s.hybrid_r_crit_hill);
+    if (auto const it = j.find("mercurius"); it != j.end())
+    {
+        read(*it, "safeMode", s.mercurius_safe_mode);
+        read_enum(*it, "switching", s.mercurius_switching, switching_names);
+    }
+    if (auto const it = j.find("trace"); it != j.end())
+    {
+        read_enum(*it, "periMode", s.trace_peri_mode, peri_mode_names);
+        read_enum(*it, "periSwitching", s.trace_peri_switching, peri_switching_names);
+        read(*it, "periCritEta", s.trace_peri_crit_eta);
+    }
+    if (auto const it = j.find("leapfrog"); it != j.end())
+        read(*it, "order", s.leapfrog_order);
     if (auto const it = j.find("bs"); it != j.end())
     {
         read(*it, "epsRel", s.bs_eps_rel);
         read(*it, "epsAbs", s.bs_eps_abs);
+        read(*it, "minDt", s.bs_min_dt);
+        read(*it, "maxDt", s.bs_max_dt);
     }
     return s;
 }
