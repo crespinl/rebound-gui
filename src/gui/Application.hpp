@@ -63,7 +63,8 @@ public:
 
     // Used by the command line options.
     bool load_preset(std::size_t index);
-    void set_running(bool running) { m_running = running && m_simulation.has_value(); }
+    // Starting is refused (and logged) while the setup has errors.
+    void set_running(bool running);
     // Simulated time per second; 0 means as fast as possible.
     void set_speed(double speed)
     {
@@ -87,6 +88,10 @@ private:
     // forward if the integrator cannot integrate backward).
     void apply_direction();
     void step_once(); // a single step in the current direction
+    // Why the simulation cannot be started or stepped: no simulation, or errors
+    // in the setup (the simulation shown would not match the Setup panel).
+    std::optional<std::string> start_blocker() const;
+    void toggle_running() { set_running(!m_running); }
     void sample_diagnostics(bool force = false);
     void check_timestep();
     void reset_diagnostics();

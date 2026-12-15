@@ -310,10 +310,40 @@ void Application::apply_direction()
     m_csv.set_backward(m_backward, m_simulation->time());
 }
 
-void Application::step_once()
+std::optional<std::string> Application::start_blocker() const
 {
     if (!m_simulation)
+        return "there is no simulation";
+    if (auto const issues = m_setup.validate(); !issues.empty())
+        return std::format("the setup has {} error{} (see the Simulation panel).", issues.size(),
+            issues.size() == 1 ? "" : "s");
+    if (!m_build_error.empty())
+        return "the setup cannot be built (see the Simulation panel).";
+    return std::nullopt;
+}
+
+void Application::set_running(bool running)
+{
+    if (!running || m_running)
+    {
+        m_running = running && m_simulation.has_value();
         return;
+    }
+    if (auto const reason = start_blocker())
+    {
+        log(LogMessage::Level::Warning, std::format("Cannot run: {}", *reason));
+        return;
+    }
+    m_running = true;
+}
+
+void Application::step_once()
+{
+    if (auto const reason = start_blocker())
+    {
+        log(LogMessage::Level::Warning, std::format("Cannot step: {}", *reason));
+        return;
+    }
     apply_direction();
     m_simulation->step();
     m_csv.record_if_due(*m_simulation);
@@ -434,7 +464,7 @@ void Application::frame()
 {
     auto const& io = ImGui::GetIO();
     if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false) && m_simulation)
-        m_running = !m_running;
+        toggle_running();
 
     draw_menu_bar();
     draw_dock_space();
@@ -578,9 +608,10 @@ void Application::draw_menu_bar()
     }
     if (ImGui::BeginMenu("Simulation"))
     {
-        if (ImGui::MenuItem(m_running ? "Pause" : "Run", "Space", false, m_simulation.has_value()))
-            m_running = !m_running;
-        if (ImGui::MenuItem("Step", nullptr, false, m_simulation.has_value() && !m_running))
+        bool const can_start = !start_blocker();
+        if (ImGui::MenuItem(m_running ? "Pause" : "Run", "Space", false, m_running || can_start))
+            toggle_running();
+        if (ImGui::MenuItem("Step", nullptr, false, can_start && !m_running))
             step_once();
         bool const can_reverse = m_simulation && m_simulation->supports_backward();
         if (ImGui::MenuItem("Integrate backward", nullptr, &m_backward, can_reverse))
@@ -643,14 +674,24 @@ void Application::draw_control_panel()
                 m_backward ? ", backward" : "");
     }
 
-    // Transport controls
+    // Transport controls. A running simulation can always be paused, but it
+    // cannot be started while the setup has errors.
+    auto const blocker = start_blocker();
     ImGui::BeginDisabled(!m_simulation);
+    ImGui::BeginDisabled(!m_running && blocker.has_value());
+    auto const blocked_tooltip = [&] {
+        if (!m_running && blocker && m_simulation)
+            ImGui::SetItemTooltip("Cannot run: %s", blocker->c_str());
+    };
     if (ImGui::Button(m_running ? "Pause" : "Run", ImVec2(ImGui::GetFontSize() * 5.0f, 0)))
-        m_running = !m_running;
+        toggle_running();
+    blocked_tooltip();
     ImGui::SameLine();
     ImGui::BeginDisabled(m_running);
     if (ImGui::Button("Step"))
         step_once();
+    blocked_tooltip();
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Reset"))
