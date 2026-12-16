@@ -218,6 +218,23 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
         if (integrator.leapfrog_order != 2)
             line("sim.integrator.order = {}", integrator.leapfrog_order);
         break;
+    case IntegratorType::SABA:
+        line("sim.integrator.type = {}", quoted(saba_type_info(integrator.saba_type).rebound_name));
+        line("sim.integrator.safe_mode = {}", integrator.saba_safe_mode ? 1 : 0);
+        if (integrator.saba_keep_unsynchronized)
+            line("sim.integrator.keep_unsynchronized = 1");
+        break;
+    case IntegratorType::EOS:
+        line("sim.integrator.phi0 = {}", quoted(eos_scheme_code_names[static_cast<std::size_t>(integrator.eos_phi0)]));
+        line("sim.integrator.phi1 = {}", quoted(eos_scheme_code_names[static_cast<std::size_t>(integrator.eos_phi1)]));
+        line("sim.integrator.n = {}", integrator.eos_n);
+        line("sim.integrator.safe_mode = {}", integrator.eos_safe_mode ? 1 : 0);
+        break;
+    case IntegratorType::JANUS:
+        line("sim.integrator.order = {}", integrator.janus_order);
+        line("sim.integrator.scale_pos = {}", num(integrator.janus_scale_pos));
+        line("sim.integrator.scale_vel = {}", num(integrator.janus_scale_vel));
+        break;
     }
 
     if (setup.softening > 0.0)
@@ -408,6 +425,28 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         {
             line("    reb_simulation_set_integrator(r, {});", quoted(desc.rebound_name));
         }
+        break;
+    case IntegratorType::SABA:
+        line("    struct reb_integrator_saba_state* saba = reb_simulation_set_integrator(r, \"saba\");");
+        line("    saba->type = REB_INTEGRATOR_SABA_TYPE_{};", saba_type_info(integrator.saba_type).rebound_name);
+        line("    saba->safe_mode = {};", integrator.saba_safe_mode ? 1 : 0);
+        if (integrator.saba_keep_unsynchronized)
+            line("    saba->keep_unsynchronized = 1;");
+        break;
+    case IntegratorType::EOS:
+        line("    struct reb_integrator_eos_state* eos = reb_simulation_set_integrator(r, \"eos\");");
+        line("    eos->phi0 = REB_INTEGRATOR_EOS_TYPE_{};",
+            eos_scheme_code_names[static_cast<std::size_t>(integrator.eos_phi0)]);
+        line("    eos->phi1 = REB_INTEGRATOR_EOS_TYPE_{};",
+            eos_scheme_code_names[static_cast<std::size_t>(integrator.eos_phi1)]);
+        line("    eos->n = {};", integrator.eos_n);
+        line("    eos->safe_mode = {};", integrator.eos_safe_mode ? 1 : 0);
+        break;
+    case IntegratorType::JANUS:
+        line("    struct reb_integrator_janus_state* janus = reb_simulation_set_integrator(r, \"janus\");");
+        line("    janus->order = {};", integrator.janus_order);
+        line("    janus->scale_pos = {};", num(integrator.janus_scale_pos));
+        line("    janus->scale_vel = {};", num(integrator.janus_scale_vel));
         break;
     }
     line("    r->dt = {};", num(integrator.dt));

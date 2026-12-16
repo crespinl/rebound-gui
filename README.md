@@ -31,7 +31,8 @@ REBOUND 5.2.3, GLFW 3.5.1, Dear ImGui 1.93.1 (docking), GLM 1.0.3, stb (PNG writ
   orbital elements (true or mean anomaly, heliocentric or Jacobi primary), units (G = 1, AU/yr/Msun,
   AU/day/Msun, SI, custom G), integrators IAS15, WHFast (correctors, second corrector, coordinates, kernels,
   keep unsynchronized), MERCURIUS (switching function, safe mode), TRACE (pericenter switching and
-  integration), Leapfrog (order 2 to 8) and Bulirsch-Stoer (tolerances, timestep limits), softening, collisions (direct/line, merge/hard sphere/halt). Input is
+  integration), Leapfrog (order 2 to 8), Bulirsch-Stoer (tolerances, timestep limits), SABA (all
+  methods, correctors), EOS (splitting schemes) and JANUS (bit-wise reversible), softening, collisions (direct/line, merge/hard sphere/halt). Input is
   validated before the simulation is built.
 - **Run**: play/pause/step/reset, speed in simulated time per second or as fast as possible, stop at a
   given time. The integration runs within a per-frame time budget so the interface stays responsive.

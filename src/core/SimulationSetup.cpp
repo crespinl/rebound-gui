@@ -32,6 +32,12 @@ IntegratorDescription const& integrator_description(IntegratorType type)
     return it != integrator_descriptions.end() ? *it : integrator_descriptions.front();
 }
 
+SabaTypeInfo const& saba_type_info(SabaType type)
+{
+    auto const it = std::ranges::find(saba_types, type, &SabaTypeInfo::type);
+    return it != saba_types.end() ? *it : *std::ranges::find(saba_types, SabaType::SABA10_6_4, &SabaTypeInfo::type);
+}
+
 std::array<double, 3> BoundarySettings::box_size() const
 {
     return { root_size * root_boxes[0], root_size * root_boxes[1], root_size * root_boxes[2] };
@@ -99,6 +105,30 @@ std::vector<std::string> SimulationSetup::validate() const
         else if (integrator.bs_min_dt > 0.0 && integrator.bs_max_dt > 0.0 && integrator.bs_min_dt > integrator.bs_max_dt)
             issues.emplace_back("Bulirsch-Stoer's minimum timestep is larger than its maximum timestep.");
         break;
+    case IntegratorType::SABA:
+        if (std::ranges::find(saba_types, integrator.saba_type, &SabaTypeInfo::type) == saba_types.end())
+            issues.emplace_back("Unknown SABA method.");
+        if (integrator.saba_keep_unsynchronized && integrator.saba_safe_mode)
+            issues.emplace_back("SABA's 'keep unsynchronized' option needs safe mode off.");
+        break;
+    case IntegratorType::EOS:
+        if (integrator.eos_n < 1)
+            issues.emplace_back("EOS needs at least one inner step.");
+        if (static_cast<std::size_t>(integrator.eos_phi0) >= eos_scheme_names.size()
+            || static_cast<std::size_t>(integrator.eos_phi1) >= eos_scheme_names.size())
+            issues.emplace_back("Unknown EOS splitting scheme.");
+        break;
+    case IntegratorType::JANUS:
+        if (!std::ranges::contains(janus_orders, integrator.janus_order))
+            issues.emplace_back("JANUS's order must be 2, 4, 6, 8 or 10.");
+        if (!(integrator.janus_scale_pos > 0.0) || !(integrator.janus_scale_vel > 0.0)
+            || !std::isfinite(integrator.janus_scale_pos) || !std::isfinite(integrator.janus_scale_vel))
+            issues.emplace_back("JANUS's position and velocity scales must be positive.");
+        // JANUS integrates integer copies of the particles: changes made to
+        // the floating point particles (bounces) would be ignored.
+        if (collision != CollisionDetection::None && collision_resolution == CollisionResolution::HardSphere)
+            issues.emplace_back("JANUS does not support hard sphere collisions (the bounces would be lost).");
+        break;
     }
 
     if (integrator.type == IntegratorType::Mercurius && collision == CollisionDetection::Line)
@@ -118,10 +148,11 @@ std::vector<std::string> SimulationSetup::validate() const
     {
         if (std::ranges::any_of(boundary.ghost_boxes, [](int n) { return n < 0; }))
             issues.emplace_back("The number of ghost boxes cannot be negative.");
-        // WHFast and the hybrid integrators work in heliocentric/Jacobi
-        // coordinates with their own gravity: wrapping positions breaks them.
+        // WHFast, SABA, EOS and the hybrid integrators work in heliocentric or
+        // Jacobi coordinates with their own gravity, and JANUS on integer
+        // copies of the particles: wrapping positions breaks them.
         auto const t = integrator.type;
-        if (t == IntegratorType::WHFast || t == IntegratorType::Mercurius || t == IntegratorType::TRACE)
+        if (t != IntegratorType::IAS15 && t != IntegratorType::Leapfrog && t != IntegratorType::BS)
             issues.emplace_back(std::format("{} does not support periodic boundaries. Use IAS15, Leapfrog or "
                                             "Bulirsch-Stoer.",
                 integrator_description(t).label));

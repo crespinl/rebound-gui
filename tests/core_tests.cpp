@@ -419,6 +419,16 @@ void setup_json_round_trip()
         i.leapfrog_order = 6;
         i.bs_min_dt = 1e-6;
         i.bs_max_dt = 0.25;
+        i.saba_type = SabaType::SABACL3;
+        i.saba_safe_mode = false;
+        i.saba_keep_unsynchronized = true;
+        i.eos_phi0 = EosScheme::PLF7_6_4;
+        i.eos_phi1 = EosScheme::PMLF6;
+        i.eos_n = 5;
+        i.eos_safe_mode = false;
+        i.janus_order = 10;
+        i.janus_scale_pos = 1e-14;
+        i.janus_scale_vel = 1e-15;
         nlohmann::json const j = setup;
         // Through text, as in a file.
         auto const back = nlohmann::json::parse(j.dump()).get<SimulationSetup>();
@@ -899,6 +909,194 @@ void integrator_options()
         "leapfrog order exported");
 }
 
+void additional_integrators()
+{
+    auto const no_problem = [](Simulation& sim) {
+        auto const messages = sim.drain_messages();
+        for (auto const& m : messages)
+            std::println("    REBOUND: {}", m.text);
+        return messages.empty();
+    };
+    auto make = [](auto modify) {
+        auto setup = star_and_planets(3, 1.6);
+        setup.chaos.megno = false;
+        setup.integrator.dt = 0.02;
+        modify(setup.integrator);
+        auto const issues = setup.validate();
+        check(issues.empty(), std::format("validates: {}", issues.empty() ? "" : issues.front()));
+        return std::pair { setup, Simulation::create(setup) };
+    };
+    auto const path = temp_path("additional_integrators.bin");
+    auto energy_error = [&](auto modify, std::string_view label) {
+        auto [setup, sim] = make(modify);
+        check(sim.has_value(), std::format("{} builds: {}", label, sim ? "" : sim.error()));
+        if (!sim)
+            return 1.0;
+        sim->advance_to(200.0, 30s);
+        check(no_problem(*sim), std::format("{}: no REBOUND message", label));
+        check(sim->save_snapshot(path, true).has_value(), "snapshot saved");
+        auto const loaded = Simulation::load_from_file(path);
+        check(loaded && loaded->setup.integrator == setup.integrator, std::format("{}: options read from file", label));
+        double const error = sim->relative_energy_error();
+        std::println("    {:<28} |dE/E0| = {:.2e}", label, error);
+        return error;
+    };
+
+    double worst = 0.0;
+    for (auto const& info : saba_types)
+    {
+        double const error = energy_error([&](IntegratorSettings& i) {
+            i.type = IntegratorType::SABA;
+            i.saba_type = info.type;
+        }, info.label);
+        worst = std::max(worst, error);
+    }
+    check(worst < 1e-4, "every SABA method conserves energy");
+    double const wh = energy_error([](IntegratorSettings& i) {
+        i.type = IntegratorType::SABA;
+        i.saba_type = SabaType::SABA1;
+    }, "SABA1");
+    double const high = energy_error([](IntegratorSettings& i) {
+        i.type = IntegratorType::SABA;
+        i.saba_type = SabaType::SABA10_6_4;
+    }, "SABA(10,6,4)");
+    check(high < wh / 10.0, "SABA(10,6,4) is more accurate than SABA1 at the same timestep");
+
+    for (auto const [scheme, label] : std::views::zip(
+             std::array { EosScheme::LF, EosScheme::LF4, EosScheme::LF8_6_4, EosScheme::PLF7_6_4, EosScheme::PMLF6 },
+             std::array { "EOS LF/LF", "EOS LF4/LF4", "EOS LF8_6_4/LF8_6_4", "EOS PLF7_6_4/PLF7_6_4",
+                 "EOS PMLF6/PMLF6" }))
+    {
+        double const error = energy_error([scheme](IntegratorSettings& i) {
+            i.type = IntegratorType::EOS;
+            i.eos_phi0 = scheme;
+            i.eos_phi1 = scheme;
+            i.eos_n = 4;
+        }, label);
+        check(error < 1e-3, std::format("{} conserves energy", label));
+    }
+    for (auto const order : janus_orders)
+    {
+        double const error = energy_error([order](IntegratorSettings& i) {
+            i.type = IntegratorType::JANUS;
+            i.janus_order = order;
+        }, std::format("JANUS order {}", order));
+        check(error < 1e-3, "JANUS conserves energy");
+    }
+    std::filesystem::remove(path);
+
+    // JANUS is bit-wise time-reversible.
+    {
+        auto [setup, sim] = make([](IntegratorSettings& i) { i.type = IntegratorType::JANUS; });
+        if (sim)
+        {
+            sim->step(10);
+            auto const start = std::vector(sim->particles().begin(), sim->particles().end());
+            double const t0 = sim->time();
+            sim->step(1000);
+            check(sim->set_backward(true), "JANUS integrates backward");
+            sim->step(1000);
+            // The time is a floating point sum of the timesteps (not part of
+            // JANUS's integer state): equal up to rounding.
+            check(near(sim->time(), t0, 1e-12), "JANUS back to the earlier time");
+            bool identical = true;
+            for (auto const [p, q] : std::views::zip(start, sim->particles()))
+                identical = identical && p.x == q.x && p.y == q.y && p.z == q.z && p.vx == q.vx && p.vy == q.vy;
+            check(identical, "JANUS returns bit for bit to its earlier state");
+        }
+    }
+
+    // JANUS's integer grid must hold the coordinates.
+    {
+        auto setup = star_and_planets(1, 2.0);
+        setup.chaos.megno = false;
+        setup.units = UnitSystem::SI;
+        setup.g = 6.674e-11;
+        setup.bodies[0].mass = 2e30;
+        setup.bodies[1].mass = 6e24;
+        setup.bodies[1].a = 1.5e11;
+        setup.integrator.type = IntegratorType::JANUS;
+        setup.integrator.dt = 3600.0;
+        auto const sim = Simulation::create(setup);
+        check(!sim && sim.error().contains("position scale of at least"), "JANUS reports positions off its grid");
+        setup.integrator.janus_scale_pos = 1e-5;
+        setup.integrator.janus_scale_vel = 1e-12;
+        check(Simulation::create(setup).has_value(), "JANUS works with scales adapted to SI units");
+    }
+
+    // SABA with keep_unsynchronized: outputs do not change the integration.
+    {
+        auto keep = [](IntegratorSettings& i) {
+            i.type = IntegratorType::SABA;
+            i.saba_type = SabaType::SABACM4;
+            i.saba_safe_mode = false;
+            i.saba_keep_unsynchronized = true;
+        };
+        auto [setup_a, a] = make(keep);
+        auto [setup_b, b] = make(keep);
+        if (a && b)
+        {
+            a->step(1000);
+            for (int k = 0; k < 100; ++k)
+                b->step(10);
+            check(same_particles(*a, *b), "SABA keep unsynchronized: bit-wise identical with frequent outputs");
+        }
+    }
+
+    // Combinations that cannot work are rejected.
+    auto const rejected = [](auto modify) {
+        auto setup = star_and_planets(1, 2.0);
+        setup.chaos.megno = false;
+        modify(setup);
+        return !setup.validate().empty();
+    };
+    check(rejected([](SimulationSetup& s) {
+        s.integrator.type = IntegratorType::SABA;
+        s.boundary.type = BoundaryCondition::Periodic;
+    }),
+        "SABA rejects periodic boundaries");
+    check(rejected([](SimulationSetup& s) {
+        s.integrator.type = IntegratorType::JANUS;
+        s.collision = CollisionDetection::Direct;
+        s.collision_resolution = CollisionResolution::HardSphere;
+        s.bodies[0].radius = 0.01;
+    }),
+        "JANUS rejects hard sphere collisions");
+    check(rejected([](SimulationSetup& s) {
+        s.integrator.type = IntegratorType::SABA;
+        s.integrator.saba_keep_unsynchronized = true;
+    }),
+        "SABA keep unsynchronized needs safe mode off");
+    check(rejected([](SimulationSetup& s) {
+        s.integrator.type = IntegratorType::JANUS;
+        s.integrator.janus_order = 3;
+    }),
+        "unsupported JANUS order rejected");
+    check(rejected([](SimulationSetup& s) {
+        s.integrator.type = IntegratorType::EOS;
+        s.chaos.megno = true;
+    }),
+        "MEGNO rejected with EOS");
+
+    // Code export.
+    auto setup = star_and_planets(2, 1.6);
+    setup.chaos.megno = false;
+    setup.integrator.type = IntegratorType::SABA;
+    setup.integrator.saba_type = SabaType::SABAH8_6_4;
+    check(export_python(setup).contains("sim.integrator.type = \"H_8_6_4\"")
+            && export_c(setup).contains("saba->type = REB_INTEGRATOR_SABA_TYPE_H_8_6_4;"),
+        "SABA method exported");
+    setup.integrator.type = IntegratorType::EOS;
+    setup.integrator.eos_phi0 = EosScheme::PLF7_6_4;
+    check(export_python(setup).contains("sim.integrator.phi0 = \"PLF7_6_4\"")
+            && export_c(setup).contains("eos->phi0 = REB_INTEGRATOR_EOS_TYPE_PLF7_6_4;"),
+        "EOS schemes exported");
+    setup.integrator.type = IntegratorType::JANUS;
+    setup.integrator.janus_order = 8;
+    check(export_python(setup).contains("sim.integrator.order = 8") && export_c(setup).contains("janus->order = 8;"),
+        "JANUS order exported");
+}
+
 void boundary_conditions()
 {
     // Same scenario as REBOUND's test_boundary.py (massless particles).
@@ -978,6 +1176,7 @@ int run_tests()
         { "boundary conditions", boundary_conditions },
         { "MEGNO and Lyapunov exponent", megno_indicators },
         { "integrator options", integrator_options },
+        { "SABA, EOS and JANUS", additional_integrators },
     };
     for (auto const& [name, test] : tests)
     {

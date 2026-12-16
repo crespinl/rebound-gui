@@ -42,6 +42,9 @@ enum class IntegratorType
     TRACE,
     Leapfrog,
     BS,
+    SABA,
+    EOS,
+    JANUS,
 };
 
 struct IntegratorDescription
@@ -71,6 +74,19 @@ inline constexpr std::array integrator_descriptions {
         "Symplectic (order 2, 4, 6 or 8), fixed timestep. Simple, good for large N with softening.", true, true },
     IntegratorDescription { IntegratorType::BS, "Bulirsch-Stoer", "bs",
         "Adaptive Gragg-Bulirsch-Stoer. Accuracy set by relative/absolute tolerances.", false, true },
+    IntegratorDescription { IntegratorType::SABA, "SABA", "saba",
+        "Higher order symplectic Wisdom-Holman methods (Laskar & Robutel 2001, Blanes et al. 2013) in Jacobi "
+        "coordinates. For systems with a dominant central mass: more accurate than WHFast at the same timestep. "
+        "No close encounters.",
+        true, true },
+    IntegratorDescription { IntegratorType::EOS, "EOS", "eos",
+        "Embedded operator splitting (Rein 2019): high order symplectic schemes for systems with a dominant central "
+        "mass, without a Kepler solver. Fixed timestep.",
+        true, true },
+    IntegratorDescription { IntegratorType::JANUS, "JANUS", "janus",
+        "Symplectic integrator with integer arithmetic (Rein & Tamayo 2018): exactly time-reversible, integrating "
+        "forward then backward returns bit for bit to the start. Fixed timestep.",
+        true, true },
 };
 
 IntegratorDescription const& integrator_description(IntegratorType type);
@@ -150,6 +166,82 @@ inline constexpr std::array trace_peri_switching_names { "Default (timescale)", 
 inline constexpr std::array trace_peri_switching_functions { "reb_integrator_trace_switch_peri_default",
     "reb_integrator_trace_switch_peri_none" };
 
+// SABA methods (values match REBOUND's enum; they are not contiguous).
+enum class SabaType
+{
+    SABA1 = 0x0, // Wisdom-Holman
+    SABA2 = 0x1,
+    SABA3 = 0x2,
+    SABA4 = 0x3,
+    SABACM1 = 0x100, // with modified kick corrector
+    SABACM2 = 0x101,
+    SABACM3 = 0x102,
+    SABACM4 = 0x103,
+    SABACL1 = 0x200, // with lazy corrector
+    SABACL2 = 0x201,
+    SABACL3 = 0x202,
+    SABACL4 = 0x203,
+    SABA10_4 = 0x4,
+    SABA8_6_4 = 0x5,
+    SABA10_6_4 = 0x6, // REBOUND's default
+    SABAH8_4_4 = 0x7,
+    SABAH8_6_4 = 0x8,
+    SABAH10_6_4 = 0x9,
+};
+
+struct SabaTypeInfo
+{
+    SabaType type;
+    std::string_view label;
+    std::string_view rebound_name; // name of the enum value in REBOUND (Python strings, C constants)
+};
+
+inline constexpr std::array saba_types {
+    SabaTypeInfo { SabaType::SABA1, "SABA1 (Wisdom-Holman)", "1" },
+    SabaTypeInfo { SabaType::SABA2, "SABA2", "2" },
+    SabaTypeInfo { SabaType::SABA3, "SABA3", "3" },
+    SabaTypeInfo { SabaType::SABA4, "SABA4", "4" },
+    SabaTypeInfo { SabaType::SABACM1, "SABACM1 (modified kick corrector)", "CM_1" },
+    SabaTypeInfo { SabaType::SABACM2, "SABACM2 (modified kick corrector)", "CM_2" },
+    SabaTypeInfo { SabaType::SABACM3, "SABACM3 (modified kick corrector)", "CM_3" },
+    SabaTypeInfo { SabaType::SABACM4, "SABACM4 (modified kick corrector)", "CM_4" },
+    SabaTypeInfo { SabaType::SABACL1, "SABACL1 (lazy corrector)", "CL_1" },
+    SabaTypeInfo { SabaType::SABACL2, "SABACL2 (lazy corrector)", "CL_2" },
+    SabaTypeInfo { SabaType::SABACL3, "SABACL3 (lazy corrector)", "CL_3" },
+    SabaTypeInfo { SabaType::SABACL4, "SABACL4 (lazy corrector)", "CL_4" },
+    SabaTypeInfo { SabaType::SABA10_4, "SABA(10,4), 7 stages", "10_4" },
+    SabaTypeInfo { SabaType::SABA8_6_4, "SABA(8,6,4), 7 stages", "8_6_4" },
+    SabaTypeInfo { SabaType::SABA10_6_4, "SABA(10,6,4), 8 stages (default)", "10_6_4" },
+    SabaTypeInfo { SabaType::SABAH8_4_4, "SABAH(8,4,4), 6 stages", "H_8_4_4" },
+    SabaTypeInfo { SabaType::SABAH8_6_4, "SABAH(8,6,4), 8 stages", "H_8_6_4" },
+    SabaTypeInfo { SabaType::SABAH10_6_4, "SABAH(10,6,4), 9 stages", "H_10_6_4" },
+};
+
+// Description of a SABA method (the default one for unknown values).
+SabaTypeInfo const& saba_type_info(SabaType type);
+
+// Operator splitting schemes of EOS (values match REBOUND's enum).
+enum class EosScheme
+{
+    LF = 0,       // leapfrog, 2nd order
+    LF4 = 1,      // 4th order
+    LF6 = 2,      // 6th order
+    LF8 = 3,      // 8th order
+    LF4_2 = 4,    // generalized order (4,2)
+    LF8_6_4 = 5,  // generalized order (8,6,4)
+    PLF7_6_4 = 6, // processed, generalized order (7,6,4)
+    PMLF4 = 7,    // processed with modified kicks, 4th order
+    PMLF6 = 8,    // processed with modified kicks, 6th order
+};
+
+inline constexpr std::array eos_scheme_names { "LF (leapfrog, 2nd order)", "LF4 (4th order)", "LF6 (6th order)",
+    "LF8 (8th order)", "LF4_2 (order 4,2)", "LF8_6_4 (order 8,6,4)", "PLF7_6_4 (processed, order 7,6,4)",
+    "PMLF4 (processed modified kick, 4th order)", "PMLF6 (processed modified kick, 6th order)" };
+inline constexpr std::array eos_scheme_code_names { "LF", "LF4", "LF6", "LF8", "LF4_2", "LF8_6_4", "PLF7_6_4",
+    "PMLF4", "PMLF6" };
+
+inline constexpr std::array janus_orders { 2u, 4u, 6u, 8u, 10u };
+
 struct IntegratorSettings
 {
     IntegratorType type = IntegratorType::IAS15;
@@ -190,6 +282,24 @@ struct IntegratorSettings
     double bs_eps_abs = 1e-9;
     double bs_min_dt = 0.0; // 0 = no limit
     double bs_max_dt = 0.0; // 0 = no limit
+
+    // SABA
+    SabaType saba_type = SabaType::SABA10_6_4;
+    bool saba_safe_mode = true;
+    bool saba_keep_unsynchronized = false; // as in WHFast, needs safe mode off
+
+    // EOS: outer splitting phi0 (interactions between planets), inner
+    // splitting phi1 (Keplerian part), applied eos_n times per step.
+    EosScheme eos_phi0 = EosScheme::LF;
+    EosScheme eos_phi1 = EosScheme::LF;
+    unsigned eos_n = 2;
+    bool eos_safe_mode = true;
+
+    // JANUS: positions and velocities are stored as 64 bit integers in units
+    // of these scales, which set both the precision and the largest values.
+    unsigned janus_order = 6;
+    double janus_scale_pos = 1e-16;
+    double janus_scale_vel = 1e-16;
 
     friend bool operator==(IntegratorSettings const&, IntegratorSettings const&) = default;
 };

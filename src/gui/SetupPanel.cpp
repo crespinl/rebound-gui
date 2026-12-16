@@ -245,6 +245,78 @@ bool draw_integrator(SimulationSetup& setup)
                    "move particles backward, so collisions may be missed.");
         break;
     }
+    case IntegratorType::SABA:
+    {
+        auto const& current_type = saba_type_info(s.saba_type);
+        if (ImGui::BeginCombo("Method", current_type.label.data()))
+        {
+            for (auto const& info : saba_types)
+                if (ImGui::Selectable(info.label.data(), info.type == s.saba_type))
+                {
+                    s.saba_type = info.type;
+                    changed = true;
+                }
+            ImGui::EndCombo();
+        }
+        help_marker("SABAn: n stages, error O(eps dt^2n + eps^2 dt^2) for a perturbation eps. Correctors (CM: "
+                   "modified kick, CL: lazy) remove the eps^2 dt^2 term; they are applied at synchronizations. "
+                   "SABA(10,6,4) and the SABAH methods have higher generalized orders (Rein, Tamayo & Brown 2019).");
+        changed |= ImGui::Checkbox("Safe mode", &s.saba_safe_mode);
+        help_marker("Synchronizes after every step. Disable for speed only if you do not modify particles "
+                   "between steps.");
+        ImGui::BeginDisabled(s.saba_safe_mode);
+        changed |= ImGui::Checkbox("Keep unsynchronized", &s.saba_keep_unsynchronized);
+        ImGui::EndDisabled();
+        help_marker("Synchronize a copy of the particles for outputs and continue from the unsynchronized state: "
+                   "outputs no longer change the integration, which stays bit-wise reproducible. Needs safe mode "
+                   "off.");
+        if (s.saba_safe_mode && s.saba_keep_unsynchronized)
+        {
+            s.saba_keep_unsynchronized = false;
+            changed = true;
+        }
+        break;
+    }
+    case IntegratorType::EOS:
+    {
+        changed |= enum_combo("Outer scheme (phi0)", s.eos_phi0, eos_scheme_names);
+        help_marker("Splitting between the interactions between planets and the rest. The (processed) generalized "
+                   "order schemes such as PLF7_6_4 or LF8_6_4 are efficient for planetary systems.");
+        changed |= enum_combo("Inner scheme (phi1)", s.eos_phi1, eos_scheme_names);
+        help_marker("Splitting of the Keplerian part (motion around the central body), applied n times per step "
+                   "instead of a Kepler solver.");
+        int n = static_cast<int>(s.eos_n);
+        if (ImGui::InputInt("Inner steps (n)", &n))
+        {
+            s.eos_n = static_cast<unsigned>(std::max(n, 1));
+            changed = true;
+        }
+        help_marker("Number of inner steps per timestep. More steps integrate the Keplerian motion more "
+                   "accurately. Default 2.");
+        changed |= ImGui::Checkbox("Safe mode", &s.eos_safe_mode);
+        help_marker("Synchronizes after every step. Disable for speed only if you do not modify particles "
+                   "between steps.");
+        break;
+    }
+    case IntegratorType::JANUS:
+    {
+        int order = static_cast<int>(std::ranges::find(janus_orders, s.janus_order) - janus_orders.begin());
+        static constexpr std::array order_names { "2nd order", "4th order", "6th order (default)", "8th order",
+            "10th order" };
+        if (ImGui::Combo("Order", &order, order_names.data(), static_cast<int>(order_names.size())))
+        {
+            s.janus_order = janus_orders[static_cast<std::size_t>(order)];
+            changed = true;
+        }
+        auto const length = unit_info(setup.units).length;
+        changed |= input_double("Position scale", s.janus_scale_pos, length, "%.3g");
+        help_marker("Positions are stored as 64 bit integers in units of this scale: it is the precision of the "
+                   "positions, and |x| / scale must stay below ~1e18. A good value is the size of the system "
+                   "times 1e-16 (default 1e-16, for systems of size ~1).");
+        changed |= input_double("Velocity scale", s.janus_scale_vel, {}, "%.3g");
+        help_marker("Same for velocities (in simulation units): the typical velocity times 1e-16.");
+        break;
+    }
     }
     return changed;
 }

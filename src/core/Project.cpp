@@ -71,7 +71,8 @@ EnumNames<UnitSystem> const unit_names { { UnitSystem::Code, "code" }, { UnitSys
     { UnitSystem::AuDayMsun, "au-day-msun" }, { UnitSystem::SI, "si" }, { UnitSystem::Custom, "custom" } };
 EnumNames<IntegratorType> const integrator_names { { IntegratorType::IAS15, "ias15" },
     { IntegratorType::WHFast, "whfast" }, { IntegratorType::Mercurius, "mercurius" },
-    { IntegratorType::TRACE, "trace" }, { IntegratorType::Leapfrog, "leapfrog" }, { IntegratorType::BS, "bs" } };
+    { IntegratorType::TRACE, "trace" }, { IntegratorType::Leapfrog, "leapfrog" }, { IntegratorType::BS, "bs" },
+    { IntegratorType::SABA, "saba" }, { IntegratorType::EOS, "eos" }, { IntegratorType::JANUS, "janus" } };
 EnumNames<Ias15AdaptiveMode> const adaptive_mode_names { { Ias15AdaptiveMode::Individual, "individual" },
     { Ias15AdaptiveMode::Global, "global" }, { Ias15AdaptiveMode::PRS23, "prs23" },
     { Ias15AdaptiveMode::Aarseth85, "aarseth85" } };
@@ -87,6 +88,29 @@ EnumNames<TracePeriMode> const peri_mode_names { { TracePeriMode::PartialBS, "pa
     { TracePeriMode::FullBS, "full_bs" }, { TracePeriMode::FullIAS15, "full_ias15" } };
 EnumNames<TracePeriSwitching> const peri_switching_names { { TracePeriSwitching::Default, "default" },
     { TracePeriSwitching::None, "none" } };
+// Same names as REBOUND's enum values.
+EnumNames<EosScheme> const eos_scheme_names_json { { EosScheme::LF, "LF" }, { EosScheme::LF4, "LF4" },
+    { EosScheme::LF6, "LF6" }, { EosScheme::LF8, "LF8" }, { EosScheme::LF4_2, "LF4_2" },
+    { EosScheme::LF8_6_4, "LF8_6_4" }, { EosScheme::PLF7_6_4, "PLF7_6_4" }, { EosScheme::PMLF4, "PMLF4" },
+    { EosScheme::PMLF6, "PMLF6" } };
+
+json saba_type_to_json(SabaType type)
+{
+    return std::string(saba_type_info(type).rebound_name);
+}
+
+void read_saba_type(json const& j, char const* key, SabaType& type)
+{
+    auto const it = j.find(key);
+    if (it == j.end() || !it->is_string())
+        return;
+    auto const name = it->get<std::string>();
+    if (auto const info = std::ranges::find(saba_types, name, &SabaTypeInfo::rebound_name); info != saba_types.end())
+        type = info->type;
+    else
+        throw std::runtime_error(std::format("unknown SABA method '{}'", name));
+}
+
 EnumNames<GravityMode> const gravity_names { { GravityMode::Basic, "basic" },
     { GravityMode::Compensated, "compensated" } };
 EnumNames<CollisionDetection> const collision_names { { CollisionDetection::None, "none" },
@@ -139,6 +163,15 @@ json integrator_to_json(IntegratorSettings const& s)
         { "bs",
             { { "epsRel", s.bs_eps_rel }, { "epsAbs", s.bs_eps_abs }, { "minDt", s.bs_min_dt },
                 { "maxDt", s.bs_max_dt } } },
+        { "saba",
+            { { "type", saba_type_to_json(s.saba_type) }, { "safeMode", s.saba_safe_mode },
+                { "keepUnsynchronized", s.saba_keep_unsynchronized } } },
+        { "eos",
+            { { "phi0", enum_name(s.eos_phi0, eos_scheme_names_json) },
+                { "phi1", enum_name(s.eos_phi1, eos_scheme_names_json) }, { "n", s.eos_n },
+                { "safeMode", s.eos_safe_mode } } },
+        { "janus",
+            { { "order", s.janus_order }, { "scalePos", s.janus_scale_pos }, { "scaleVel", s.janus_scale_vel } } },
     };
 }
 
@@ -183,6 +216,25 @@ IntegratorSettings integrator_from_json(json const& j)
         read(*it, "epsAbs", s.bs_eps_abs);
         read(*it, "minDt", s.bs_min_dt);
         read(*it, "maxDt", s.bs_max_dt);
+    }
+    if (auto const it = j.find("saba"); it != j.end())
+    {
+        read_saba_type(*it, "type", s.saba_type);
+        read(*it, "safeMode", s.saba_safe_mode);
+        read(*it, "keepUnsynchronized", s.saba_keep_unsynchronized);
+    }
+    if (auto const it = j.find("eos"); it != j.end())
+    {
+        read_enum(*it, "phi0", s.eos_phi0, eos_scheme_names_json);
+        read_enum(*it, "phi1", s.eos_phi1, eos_scheme_names_json);
+        read(*it, "n", s.eos_n);
+        read(*it, "safeMode", s.eos_safe_mode);
+    }
+    if (auto const it = j.find("janus"); it != j.end())
+    {
+        read(*it, "order", s.janus_order);
+        read(*it, "scalePos", s.janus_scale_pos);
+        read(*it, "scaleVel", s.janus_scale_vel);
     }
     return s;
 }

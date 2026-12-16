@@ -124,6 +124,31 @@ void apply_integrator(reb_simulation& r, IntegratorSettings const& s)
     case IntegratorType::Leapfrog:
         static_cast<reb_integrator_leapfrog_state*>(state)->order = s.leapfrog_order;
         break;
+    case IntegratorType::SABA:
+    {
+        auto* saba = static_cast<reb_integrator_saba_state*>(state);
+        saba->type = static_cast<decltype(saba->type)>(s.saba_type);
+        saba->safe_mode = s.saba_safe_mode ? 1 : 0;
+        saba->keep_unsynchronized = s.saba_keep_unsynchronized ? 1 : 0;
+        break;
+    }
+    case IntegratorType::EOS:
+    {
+        auto* eos = static_cast<reb_integrator_eos_state*>(state);
+        eos->phi0 = static_cast<REB_INTEGRATOR_EOS_TYPE>(s.eos_phi0);
+        eos->phi1 = static_cast<REB_INTEGRATOR_EOS_TYPE>(s.eos_phi1);
+        eos->n = s.eos_n;
+        eos->safe_mode = s.eos_safe_mode ? 1 : 0;
+        break;
+    }
+    case IntegratorType::JANUS:
+    {
+        auto* janus = static_cast<reb_integrator_janus_state*>(state);
+        janus->order = s.janus_order;
+        janus->scale_pos = s.janus_scale_pos;
+        janus->scale_vel = s.janus_scale_vel;
+        break;
+    }
     }
     apply_integrator_functions(r, s);
 }
@@ -315,8 +340,59 @@ std::optional<IntegratorSettings> read_integrator(reb_simulation const& r)
     case IntegratorType::Leapfrog:
         s.leapfrog_order = static_cast<reb_integrator_leapfrog_state const*>(state)->order;
         break;
+    case IntegratorType::SABA:
+    {
+        auto const* saba = static_cast<reb_integrator_saba_state const*>(state);
+        s.saba_type = static_cast<SabaType>(saba->type);
+        s.saba_safe_mode = saba->safe_mode != 0;
+        s.saba_keep_unsynchronized = saba->keep_unsynchronized != 0;
+        break;
+    }
+    case IntegratorType::EOS:
+    {
+        auto const* eos = static_cast<reb_integrator_eos_state const*>(state);
+        s.eos_phi0 = static_cast<EosScheme>(eos->phi0);
+        s.eos_phi1 = static_cast<EosScheme>(eos->phi1);
+        s.eos_n = eos->n;
+        s.eos_safe_mode = eos->safe_mode != 0;
+        break;
+    }
+    case IntegratorType::JANUS:
+    {
+        auto const* janus = static_cast<reb_integrator_janus_state const*>(state);
+        s.janus_order = janus->order;
+        s.janus_scale_pos = janus->scale_pos;
+        s.janus_scale_vel = janus->scale_vel;
+        break;
+    }
     }
     return s;
+}
+
+// JANUS stores positions / scale_pos and velocities / scale_vel as 64 bit
+// integers: they must fit, with room for the orbits to evolve.
+std::optional<std::string> check_janus_grid(reb_simulation const& r, IntegratorSettings const& s)
+{
+    double max_pos = 0.0, max_vel = 0.0;
+    for (std::size_t i = 0; i < r.N; ++i)
+    {
+        auto const& p = r.particles[i];
+        max_pos = std::max({ max_pos, std::abs(p.x), std::abs(p.y), std::abs(p.z) });
+        max_vel = std::max({ max_vel, std::abs(p.vx), std::abs(p.vy), std::abs(p.vz) });
+    }
+    // Largest integer is ~9.2e18; leave a factor ~10 of margin.
+    constexpr double limit = 1e18;
+    // Smallest power of ten that leaves a factor ~100 of margin.
+    auto const suggestion = [](double value) { return std::pow(10.0, std::ceil(std::log10(value / 1e17))); };
+    if (max_pos / s.janus_scale_pos > limit)
+        return std::format("JANUS: positions up to {:.3g} do not fit its integer grid with a position scale of {:.3g}. "
+                           "Use a position scale of at least {:.0e}.",
+            max_pos, s.janus_scale_pos, suggestion(max_pos));
+    if (max_vel / s.janus_scale_vel > limit)
+        return std::format("JANUS: velocities up to {:.3g} do not fit its integer grid with a velocity scale of "
+                           "{:.3g}. Use a velocity scale of at least {:.0e}.",
+            max_vel, s.janus_scale_vel, suggestion(max_vel));
+    return std::nullopt;
 }
 
 std::string path_string(std::filesystem::path const& path)
@@ -436,6 +512,12 @@ std::expected<Simulation, std::string> Simulation::create(SimulationSetup const&
                     simulation.name_of(i), size[0], size[1], size[2],
                     setup.move_to_com ? ", after moving to the center of mass frame" : ""));
         }
+    }
+
+    if (setup.integrator.type == IntegratorType::JANUS)
+    {
+        if (auto const problem = check_janus_grid(r, setup.integrator))
+            return std::unexpected(*problem);
     }
 
     // Last: the random deviation vectors are drawn for the particles in the
@@ -757,18 +839,22 @@ bool Simulation::set_backward(bool backward)
 
 void Simulation::synchronize_fully()
 {
-    // With keep_unsynchronized, WHFast only synchronizes a copy and continues
-    // from its unsynchronized state: turn it off for this synchronization.
-    reb_integrator_whfast_state* whfast = nullptr;
-    unsigned keep = 0;
-    if (current_integrator_name(*m_sim) == "whfast" && m_sim->integrator.state)
+    // With keep_unsynchronized, WHFast and SABA only synchronize a copy and
+    // continue from their unsynchronized state: turn it off for this
+    // synchronization.
+    unsigned* keep_flag = nullptr;
+    if (m_sim->integrator.state)
     {
-        whfast = static_cast<reb_integrator_whfast_state*>(m_sim->integrator.state);
-        keep = std::exchange(whfast->keep_unsynchronized, 0u);
+        auto const name = current_integrator_name(*m_sim);
+        if (name == "whfast")
+            keep_flag = &static_cast<reb_integrator_whfast_state*>(m_sim->integrator.state)->keep_unsynchronized;
+        else if (name == "saba")
+            keep_flag = &static_cast<reb_integrator_saba_state*>(m_sim->integrator.state)->keep_unsynchronized;
     }
+    unsigned const keep = keep_flag ? std::exchange(*keep_flag, 0u) : 0u;
     reb_simulation_synchronize(m_sim.get());
-    if (whfast)
-        whfast->keep_unsynchronized = keep;
+    if (keep_flag)
+        *keep_flag = keep;
 }
 
 bool Simulation::remove_particle(std::size_t index)
