@@ -102,7 +102,18 @@ public:
     std::size_t size() const { return m_sim->N; }
     // Size of the simulation box (centered on the origin), if there is a boundary.
     std::optional<std::array<double, 3>> box_size() const;
-    bool is_periodic() const { return m_sim->boundary == reb_simulation::REB_BOUNDARY_PERIODIC; }
+    // Whether particles leaving the box re-enter on the other side.
+    bool is_periodic() const
+    {
+        return m_sim->boundary == reb_simulation::REB_BOUNDARY_PERIODIC
+            || m_sim->boundary == reb_simulation::REB_BOUNDARY_SHEAR;
+    }
+    // Local rotating frame of a planetary ring (SEI or shear boundary): orbits
+    // around a central body are meaningless.
+    bool is_shearing_sheet() const
+    {
+        return m_sim->boundary == reb_simulation::REB_BOUNDARY_SHEAR || current_integrator() == IntegratorType::SEI;
+    }
 
     struct AdvanceResult
     {
@@ -142,6 +153,16 @@ public:
     double relative_energy_error() const;
     reb_vec3d angular_momentum() const;
     double relative_angular_momentum_error() const;
+
+    // Statistics of a shearing sheet (ring patch), where the energy is not
+    // conserved (rotating frame, inelastic collisions).
+    struct SheetStatistics
+    {
+        double velocity_dispersion = 0.0; // mass weighted rms velocity relative to the shear flow
+        double rms_height = 0.0;          // mass weighted rms z: the thickness of the ring
+        double optical_depth = 0.0;       // geometric: sum of pi r^2 over the area of the box
+    };
+    SheetStatistics sheet_statistics() const;
     // Use the current energy and angular momentum as reference values (e.g.
     // after particles were removed by hand).
     void reset_conservation_reference();
@@ -203,6 +224,11 @@ private:
 
     explicit Simulation(reb_simulation* sim);
 
+    // Coefficient of restitution of hard sphere collisions (REBOUND callback
+    // reading its parameters from m_hard_sphere through r->extras).
+    void set_hard_sphere(SimulationSetup const& setup);
+    void add_ring_patch(SimulationSetup const& setup);
+
     // Synchronize the particles, also with WHFast's keep_unsynchronized
     // option (needed before changing the timestep or the particles).
     void synchronize_fully();
@@ -224,6 +250,7 @@ private:
     double m_initial_energy = 0.0;
     reb_vec3d m_initial_angular_momentum {};
     double m_seconds_per_step = 0.0; // running estimate used to size step batches
+    std::unique_ptr<HardSphereSettings> m_hard_sphere; // parameters of the restitution callback
 };
 
 struct Simulation::Loaded

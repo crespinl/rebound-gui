@@ -27,19 +27,24 @@ REBOUND 5.2.3, GLFW 3.5.1, Dear ImGui 1.93.1 (docking), GLM 1.0.3, stb (PNG writ
 ## Features (v0.1)
 
 - **Setup**: presets (solar system at J2000, figure-eight, resonant pair, circumbinary planet, asteroid
-  belt with test particles, unstable compact system with mergers), bodies in Cartesian coordinates or
+  belt with test particles, unstable compact system with mergers, a patch of Saturn's rings), bodies in Cartesian coordinates or
   orbital elements (true or mean anomaly, heliocentric or Jacobi primary), units (G = 1, AU/yr/Msun,
   AU/day/Msun, SI, custom G), integrators IAS15, WHFast (correctors, second corrector, coordinates, kernels,
   keep unsynchronized), MERCURIUS (switching function, safe mode), TRACE (pericenter switching and
   integration), Leapfrog (order 2 to 8), Bulirsch-Stoer (tolerances, timestep limits), SABA (all
-  methods, correctors), EOS (splitting schemes) and JANUS (bit-wise reversible), softening, collisions (direct/line, merge/hard sphere/halt). Input is
-  validated before the simulation is built.
+  methods, correctors), EOS (splitting schemes), JANUS (bit-wise reversible) and SEI (shearing sheet),
+  basic, compensated or tree gravity, softening, collisions (direct/line/tree/line tree, merge/hard
+  sphere/halt, constant or Bridges et al. coefficient of restitution), open/periodic/shear boundaries.
+  Planetary rings: a shearing sheet (`OMEGA`, `OMEGAZ`) filled with a random ring patch (surface density,
+  particle density, power law sizes, thickness, seed) generated like REBOUND's shearing sheet example.
+  Input is validated before the simulation is built.
 - **Run**: play/pause/step/reset, speed in simulated time per second or as fast as possible, stop at a
   given time. The integration runs within a per-frame time budget so the interface stays responsive.
 - **View**: 3D camera (orbit, pan, zoom, top/side/front, orthographic), frame centered on the origin, the
   center of mass or any particle, fading trails, osculating orbits, labels, grid and scale bar. Click to
   select, double-click to follow.
-- **Diagnostics**: relative energy and angular momentum errors over time, REBOUND warnings in the log.
+- **Diagnostics**: relative energy and angular momentum errors over time, REBOUND warnings in the log. In a
+  shearing sheet, where the energy is not conserved: velocity dispersion, thickness and optical depth.
   Optional chaos indicators (Setup > Chaos indicators): MEGNO <Y> over time and the largest Lyapunov
   exponent, from REBOUND's variational equations (IAS15 or WHFast).
 - **Projects** (`.rgproj`, File > Open / Save project, Ctrl+O / Ctrl+S): everything needed to resume a

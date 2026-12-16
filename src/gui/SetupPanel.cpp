@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <format>
+#include <numbers>
 #include <string>
 #include <utility>
 
@@ -317,6 +318,9 @@ bool draw_integrator(SimulationSetup& setup)
         help_marker("Same for velocities (in simulation units): the typical velocity times 1e-16.");
         break;
     }
+    case IntegratorType::SEI:
+        ImGui::TextDisabled("The orbital frequency OMEGA is set in Physics > Shearing sheet.");
+        break;
     }
     return changed;
 }
@@ -324,31 +328,63 @@ bool draw_integrator(SimulationSetup& setup)
 bool draw_physics(SimulationSetup& setup)
 {
     bool changed = false;
-    auto const length = unit_info(setup.units).length;
-    auto const type = setup.integrator.type;
-    bool const compensated_available
-        = type == IntegratorType::IAS15 || type == IntegratorType::Leapfrog || type == IntegratorType::BS;
+    auto const& units = unit_info(setup.units);
+    auto const length = units.length;
+    std::string const velocity = units.length.empty() ? std::string {} : std::format("{}/{}", units.length, units.time);
+    std::string const frequency = units.time.empty() ? std::string {} : std::format("rad/{}", units.time);
 
-    ImGui::BeginDisabled(!compensated_available);
-    changed |= enum_combo("Gravity", setup.gravity, std::array { "Basic (direct sum)", "Compensated (direct sum)" });
-    ImGui::EndDisabled();
-    help_marker("Compensated summation reduces round-off errors. Only used by IAS15, Leapfrog and BS; the other "
-               "integrators use their own gravity routine.");
+    changed |= enum_combo("Gravity", setup.gravity,
+        std::array { "Basic (direct sum)", "Compensated (direct sum)", "Tree (Barnes-Hut)" });
+    help_marker("Compensated summation reduces round-off errors; it is only used by IAS15, Leapfrog and BS, the "
+               "other integrators use their own gravity routine. Tree gravity approximates distant groups of "
+               "bodies (O(N log N)): for many particles in a box, with IAS15, Leapfrog, SEI or JANUS.");
+    if (setup.gravity == GravityMode::Tree)
+    {
+        changed |= input_double("Opening angle", setup.opening_angle, "rad", "%.3g");
+        help_marker("A tree cell is used as a whole when its size seen from the particle is below this angle. "
+                   "Smaller is more accurate and slower (0.5 is common).");
+    }
 
     changed |= input_double("Softening", setup.softening, length);
     help_marker("Gravitational softening length. Use 0 for point masses (planetary systems).");
 
-    changed |= enum_combo("Collisions", setup.collision, std::array { "None", "Direct", "Line (swept)" });
+    changed |= enum_combo("Collisions", setup.collision,
+        std::array { "None", "Direct", "Line (swept)", "Tree", "Line tree (swept)" });
     help_marker("Direct checks overlaps at the end of each step. Line also catches collisions during the step "
-               "(recommended for hybrid integrators). Bodies need a radius.");
+               "(recommended for hybrid integrators). The tree variants search with a tree, for many particles "
+               "in a box. Bodies need a radius.");
     ImGui::BeginDisabled(setup.collision == CollisionDetection::None);
     changed |= enum_combo("Resolution", setup.collision_resolution,
         std::array { "Merge (conserves mass and momentum)", "Hard sphere (bounce)", "Halt simulation" });
+    if (setup.collision_resolution == CollisionResolution::HardSphere)
+    {
+        auto& hs = setup.hard_sphere;
+        ImGui::Indent();
+        changed |= enum_combo("Restitution", hs.restitution,
+            std::array { "Elastic", "Constant", "Bridges et al. (ice)" });
+        help_marker("Ratio of the normal velocities after and before a bounce. Bridges et al. (1984) measured "
+                   "eps = (v / v_c)^-0.234 for ice at low temperature, used for planetary rings.");
+        if (hs.restitution == RestitutionModel::Constant)
+            changed |= input_double("Coefficient", hs.epsilon, {}, "%.4g");
+        if (hs.restitution == RestitutionModel::Bridges)
+        {
+            changed |= input_double("v_c", hs.bridges_v_c, velocity, "%.4g");
+            help_marker("Impact velocity at which the bounce becomes inelastic (7.68e-5 m/s in the "
+                       "measurements). Converted to the simulation units.");
+        }
+        changed |= input_double("Minimum velocity", hs.minimum_velocity, frequency, "%.4g");
+        help_marker("Minimum separation velocity after a bounce, per unit radius of the smaller particle "
+                   "(REBOUND's minimum_collision_velocity): avoids particles sinking into each other with strongly "
+                   "inelastic bounces. ~0.001 OMEGA in ring simulations; 0 disables it.");
+        ImGui::Unindent();
+    }
     ImGui::EndDisabled();
 
-    changed |= enum_combo("Boundary", setup.boundary.type, std::array { "None", "Open", "Periodic" });
+    changed |= enum_combo("Boundary", setup.boundary.type,
+        std::array { "None", "Open", "Periodic", "Shear (shearing sheet)" });
     help_marker("None: infinite space. Open: bodies leaving the box are removed. Periodic: bodies leaving the box "
-               "re-enter on the opposite side. The box is centered on the origin.");
+               "re-enter on the opposite side. Shear: periodic in a shearing sheet, the images in x slide along "
+               "y with the shear flow (needs SEI). The box is centered on the origin.");
     if (setup.boundary.type != BoundaryCondition::None)
     {
         changed |= input_double("Root box size", setup.boundary.root_size, length);
@@ -358,14 +394,74 @@ bool draw_physics(SimulationSetup& setup)
         auto const size = setup.boundary.box_size();
         ImGui::TextDisabled("Box: %.6g x %.6g x %.6g %s", size[0], size[1], size[2], length.data());
     }
-    if (setup.boundary.type == BoundaryCondition::Periodic)
+    if (setup.boundary.type == BoundaryCondition::Periodic || setup.boundary.type == BoundaryCondition::Shear)
     {
         changed |= ImGui::InputInt3("Ghost boxes", setup.boundary.ghost_boxes.data());
         help_marker("Copies of the box on each side whose gravity is included (and collisions with the nearest "
                    "ones). 0 ignores the periodic images. The cost grows as (2n+1)^3.");
     }
 
+    if (setup.is_shearing_sheet())
+    {
+        ImGui::SeparatorText("Shearing sheet");
+        changed |= input_double("OMEGA", setup.shearing_sheet.omega, frequency, "%.8g");
+        help_marker("Orbital frequency at the center of the patch. The frame rotates at OMEGA: x points away from "
+                   "the planet, y along the orbit. The Keplerian shear flow is vy = -1.5 OMEGA x.");
+        changed |= input_double("OMEGAZ", setup.shearing_sheet.omega_z, frequency, "%.8g");
+        help_marker("Vertical epicyclic frequency. 0 uses OMEGA (Keplerian potential); larger values model the "
+                   "self-gravity or the oblateness of the planet.");
+    }
+
     changed |= ImGui::Checkbox("Move to center of mass frame", &setup.move_to_com);
+    return changed;
+}
+
+bool draw_ring(SimulationSetup& setup)
+{
+    bool changed = false;
+    auto& ring = setup.ring;
+    auto const& units = unit_info(setup.units);
+    auto const length = units.length;
+    std::string const surface = units.mass.empty() ? std::string {} : std::format("{}/{}^2", units.mass, units.length);
+    std::string const volume = units.mass.empty() ? std::string {} : std::format("{}/{}^3", units.mass, units.length);
+
+    changed |= ImGui::Checkbox("Fill the box with ring particles", &ring.enabled);
+    help_marker("Adds a random patch of a planetary ring when the simulation is built: uniform in x and y over "
+               "the box, Gaussian in z, on the shear flow, with a power law size distribution. Same algorithm as "
+               "REBOUND's shearing sheet example. Usually with SEI, the shear boundary, tree gravity and "
+               "hard sphere collisions.");
+    ImGui::BeginDisabled(!ring.enabled);
+    changed |= input_double("Surface density", ring.surface_density, surface, "%.6g");
+    help_marker("Mass per unit area of the ring: particles are added until the box contains this density.");
+    changed |= input_double("Particle density", ring.particle_density, volume, "%.6g");
+    help_marker("Bulk density of the particles (water ice: ~400-900 kg/m^3 with porosity).");
+    changed |= input_double("Minimum radius", ring.radius_min, length, "%.6g");
+    changed |= input_double("Maximum radius", ring.radius_max, length, "%.6g");
+    changed |= input_double("Size slope", ring.radius_slope, {}, "%.3g");
+    help_marker("dN/dr is proportional to r^slope between the two radii (about -3 in Saturn's rings).");
+    changed |= input_double("Thickness", ring.thickness, length, "%.6g");
+    help_marker("Standard deviation of the initial heights. Collisions and self-gravity set the final thickness.");
+    int seed = static_cast<int>(ring.seed);
+    if (ImGui::InputInt("Seed##ring", &seed))
+    {
+        ring.seed = static_cast<unsigned>(std::max(seed, 0));
+        changed = true;
+    }
+    help_marker("Seed of REBOUND's random generator: the same seed gives the same particles (also in the "
+               "exported code).");
+    changed |= ImGui::ColorEdit3("Color##ring", ring.color.data());
+    if (setup.boundary.type == BoundaryCondition::None)
+    {
+        ImGui::TextDisabled("Set a boundary: the patch fills the simulation box.");
+    }
+    else
+    {
+        auto const size = setup.boundary.box_size();
+        double const area = size[0] * size[1];
+        ImGui::TextDisabled("About %.0f particles, optical depth %.3g", ring.expected_count(area),
+            ring.expected_count(area) * std::numbers::pi * ring.mean_radius_power(2.0) / area);
+    }
+    ImGui::EndDisabled();
     return changed;
 }
 
@@ -594,6 +690,8 @@ SetupPanelResult draw_setup_panel(SimulationSetup& setup, SetupPanelState& state
         result.changed |= draw_integrator(setup);
     if (ImGui::CollapsingHeader("Physics"))
         result.changed |= draw_physics(setup);
+    if (ImGui::CollapsingHeader("Ring patch"))
+        result.changed |= draw_ring(setup);
     if (ImGui::CollapsingHeader("Chaos indicators"))
         result.changed |= draw_chaos(setup);
     if (ImGui::CollapsingHeader(std::format("Bodies ({})###bodies", setup.bodies.size()).c_str(),

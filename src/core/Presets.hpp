@@ -31,6 +31,9 @@ struct Preset
     std::string_view name;
     std::string_view description;
     SimulationSetup (*make)();
+    // Suggested playback speed (simulated time per real second), 0 keeps the
+    // current one.
+    double playback_speed = 0.0;
 };
 
 std::span<Preset const> presets();

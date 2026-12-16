@@ -301,7 +301,9 @@ void Viewport::update_trail_sampling(Simulation const& simulation)
         // Particles were added, removed or merged: indices are no longer valid.
         m_trails.assign(particles.size(), {});
     }
-    if (!settings.show_trails || particles.empty())
+    // Osculating orbits and trails are meaningless in the rotating frame of a
+    // shearing sheet, where particles also wrap around the box.
+    if (!settings.show_trails || particles.empty() || simulation.is_shearing_sheet())
     {
         m_next_sample_span = std::numeric_limits<double>::infinity();
         return;
@@ -341,7 +343,7 @@ double Viewport::sample_trails(Simulation const& simulation)
 {
     auto const particles = simulation.particles();
     m_next_sample_span = std::numeric_limits<double>::infinity();
-    if (!settings.show_trails || m_trails.size() != particles.size())
+    if (!settings.show_trails || m_trails.size() != particles.size() || simulation.is_shearing_sheet())
         return m_next_sample_span;
 
     double const t = simulation.time();
@@ -500,9 +502,11 @@ void Viewport::draw(Simulation const* simulation)
         auto const origin = frame_origin(*simulation);
         if (settings.show_box)
             draw_box(draw, *simulation, origin);
-        if (settings.show_orbits)
+        // Orbits and trails around particle 0 are meaningless in a shearing sheet.
+        bool const shearing_sheet = simulation->is_shearing_sheet();
+        if (settings.show_orbits && !shearing_sheet)
             draw_orbits(draw, *simulation, origin);
-        if (settings.show_trails)
+        if (settings.show_trails && !shearing_sheet)
             draw_trails(draw, *simulation);
         draw_particles(draw, *simulation, origin);
     }
@@ -722,13 +726,15 @@ void Viewport::draw_particles(ImDrawList& draw, Simulation const& simulation, gl
     std::ranges::sort(m_screen_particles, std::ranges::greater {}, &ScreenParticle::depth);
 
     bool const label_all = particles.size() <= max_particles_for_all_labels;
+    // All the particles of a ring patch are massive: only label the selection.
+    bool const label_massive = !simulation.is_shearing_sheet();
     for (auto const& sp : m_screen_particles)
     {
         auto const color = simulation.color_of(sp.index);
         draw.AddCircleFilled(sp.position, sp.radius, to_im_color(color));
         if (selected == sp.index)
             draw.AddCircle(sp.position, sp.radius + 4.0f, IM_COL32(255, 255, 255, 220), 0, 1.5f);
-        if (settings.show_labels && (label_all || selected == sp.index || particles[sp.index].m > 0.0))
+        if (settings.show_labels && (label_all || selected == sp.index || (label_massive && particles[sp.index].m > 0.0)))
         {
             auto const name = simulation.name_of(sp.index);
             if (!name.empty())

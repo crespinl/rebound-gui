@@ -79,7 +79,7 @@ void all_presets_build()
         check(sim.has_value(), std::format("preset '{}' builds: {}", preset.name, sim ? "" : sim.error()));
         if (sim)
         {
-            check(sim->size() == setup.bodies.size(), "particle count matches");
+            check(setup.ring.enabled || sim->size() == setup.bodies.size(), "particle count matches");
             sim->step(10);
             check(!sim->has_stopped(), std::format("preset '{}' integrates", preset.name));
         }
@@ -267,6 +267,8 @@ void backward_integration()
 {
     for (auto const& desc : integrator_descriptions)
     {
+        if (desc.type == IntegratorType::SEI)
+            continue; // needs a shearing sheet: tested in shearing_sheet()
         auto sim = Simulation::create(planetary_setup(desc.type));
         check(sim.has_value(), std::format("{}: builds", desc.label));
         if (!sim)
@@ -429,6 +431,18 @@ void setup_json_round_trip()
         i.janus_order = 10;
         i.janus_scale_pos = 1e-14;
         i.janus_scale_vel = 1e-15;
+        setup.opening_angle = 0.3;
+        setup.hard_sphere = { .restitution = RestitutionModel::Bridges, .epsilon = 0.25, .bridges_v_c = 2e-3,
+            .minimum_velocity = 1e-7 };
+        setup.shearing_sheet = { .omega = 2e-4, .omega_z = 3e-4 };
+        setup.ring.surface_density = 123.0;
+        setup.ring.particle_density = 456.0;
+        setup.ring.radius_min = 0.5;
+        setup.ring.radius_max = 2.5;
+        setup.ring.radius_slope = -2.75;
+        setup.ring.thickness = 0.75;
+        setup.ring.seed = 99;
+        setup.ring.color = { 0.125f, 0.25f, 0.5f };
         nlohmann::json const j = setup;
         // Through text, as in a file.
         auto const back = nlohmann::json::parse(j.dump()).get<SimulationSetup>();
@@ -468,7 +482,7 @@ void project_round_trip()
     for (auto const& preset : presets())
     {
         auto const setup = preset.make();
-        if (setup.bodies.empty())
+        if (setup.bodies.empty() && !setup.ring.enabled)
             continue;
         auto original = Simulation::create(setup);
         check(original.has_value(), "preset builds");
@@ -1155,6 +1169,170 @@ void boundary_conditions()
     check(copy && copy->is_periodic() && copy->box_size() == periodic->box_size(), "boundary survives serialization");
 }
 
+void shearing_sheet()
+{
+    auto const preset = std::ranges::find(presets(), std::string_view("Saturn's rings (shearing sheet)"), &Preset::name);
+    check(preset != presets().end(), "Saturn's rings preset exists");
+    if (preset == presets().end())
+        return;
+    auto const setup = preset->make();
+    auto const issues = setup.validate();
+    check(issues.empty(), std::format("preset validates: {}", issues.empty() ? "" : issues.front()));
+
+    // Restitution laws.
+    HardSphereSettings hs;
+    check(coefficient_of_restitution(hs, 1.0) == 1.0, "elastic restitution");
+    hs.restitution = RestitutionModel::Constant;
+    hs.epsilon = 0.3;
+    check(coefficient_of_restitution(hs, 1.0) == 0.3, "constant restitution");
+    hs.restitution = RestitutionModel::Bridges;
+    check(coefficient_of_restitution(hs, 0.0) == 1.0 && coefficient_of_restitution(hs, 1e-6) == 1.0,
+        "Bridges law is elastic at low velocity");
+    // REBOUND's example: 0.32 (100 v)^-0.234 with v in m/s.
+    check(near(coefficient_of_restitution(hs, 0.01), 0.32 * std::pow(1.0, -0.234), 1e-3)
+            && near(coefficient_of_restitution(hs, -0.05), 0.32 * std::pow(5.0, -0.234), 1e-3),
+        "Bridges law matches REBOUND's example");
+
+    auto sim = Simulation::create(setup);
+    check(sim.has_value(), std::format("ring patch builds: {}", sim ? "" : sim.error()));
+    if (!sim)
+        return;
+    auto const size = setup.boundary.box_size();
+    double const expected = setup.ring.expected_count(size[0] * size[1]);
+    std::println("    {} ring particles (expected about {:.0f})", sim->size(), expected);
+    check(std::abs(static_cast<double>(sim->size()) - expected) < 0.2 * expected, "particle count close to the estimate");
+    double mass = 0.0;
+    for (auto const& p : sim->particles())
+        mass += p.m;
+    check(mass >= setup.ring.surface_density * size[0] * size[1], "surface density reached");
+    auto const& r = sim->raw();
+    check(sim->is_shearing_sheet() && sim->is_periodic() && r.boundary == reb_simulation::REB_BOUNDARY_SHEAR,
+        "shear boundary");
+    check(r.OMEGA == setup.shearing_sheet.omega && r.gravity == reb_simulation::REB_GRAVITY_TREE
+            && r.collision == reb_simulation::REB_COLLISION_TREE,
+        "OMEGA, tree gravity and tree collisions set");
+    check(r.coefficient_of_restitution != nullptr && r.minimum_collision_velocity > 0.0, "restitution law set");
+    check(sim->name_of(0) == "ring0" && sim->color_of(0) == setup.ring.color, "ring particles named and colored");
+
+    // Same seed, same particles; another seed, other particles.
+    auto again = Simulation::create(setup);
+    check(again && same_particles(*sim, *again), "ring patch is reproducible");
+    auto other_seed = setup;
+    other_seed.ring.seed = 2;
+    auto other = Simulation::create(other_seed);
+    check(other && !same_particles(*sim, *other), "the seed changes the ring patch");
+
+    auto const before = sim->sheet_statistics();
+    check(before.optical_depth > 0.0 && near(before.rms_height, setup.ring.thickness, 0.15)
+            && before.velocity_dispersion < 1e-9,
+        "statistics of the initial patch (cold, on the shear flow)");
+    sim->step(300); // 0.3 orbit: collisions happen
+    auto const messages = sim->drain_messages();
+    for (auto const& m : messages)
+        std::println("    REBOUND: {}", m.text);
+    check(messages.empty() && !sim->has_stopped(), "integrates without REBOUND messages");
+    auto const after = sim->sheet_statistics();
+    std::println("    after 0.3 orbit: dispersion {:.3g} m/s, rms z {:.3g} m, tau {:.3g}", after.velocity_dispersion,
+        after.rms_height, after.optical_depth);
+    check(std::isfinite(after.velocity_dispersion) && after.velocity_dispersion > 0.0, "self-gravity heats the ring");
+    auto const box = sim->box_size();
+    check(std::ranges::all_of(sim->particles(), [&](reb_particle const& p) {
+        return std::abs(p.x) <= (*box)[0] / 2.0 && std::abs(p.y) <= (*box)[1] / 2.0;
+    }), "particles stay in the box");
+
+    // The restitution law is a function pointer: it is restored after deserialization.
+    std::vector<std::string> notes;
+    auto copy = Simulation::deserialize(sim->serialize(), setup, notes);
+    check(copy && copy->raw().coefficient_of_restitution != nullptr, "restitution restored after deserialization");
+    if (copy)
+    {
+        sim->step(100);
+        copy->step(100);
+        check(same_particles(*sim, *copy), "deserialized sheet continues bit for bit");
+    }
+
+    // REBOUND binary files keep the shearing sheet.
+    auto const path = temp_path("sheet.bin");
+    check(sim->save_snapshot(path, true).has_value(), "sheet snapshot saved");
+    auto const loaded = Simulation::load_from_file(path);
+    check(loaded.has_value(), std::format("sheet snapshot loads: {}", loaded ? "" : loaded.error()));
+    if (loaded)
+    {
+        auto const& s = loaded->setup;
+        check(s.integrator.type == IntegratorType::SEI && s.boundary.type == BoundaryCondition::Shear
+                && s.shearing_sheet.omega == setup.shearing_sheet.omega && s.gravity == GravityMode::Tree
+                && near(s.opening_angle, setup.opening_angle, 1e-12) && s.collision == CollisionDetection::Tree
+                && s.collision_resolution == CollisionResolution::HardSphere,
+            "shearing sheet read from file");
+        auto const load_issues = s.validate();
+        check(load_issues.empty() || !s.ring.enabled, "loaded setup does not regenerate the ring");
+    }
+    std::filesystem::remove(path);
+
+    // SEI is time reversible. Without collisions (irreversible) and without
+    // self-gravity (overlapping particles would make it chaotic).
+    auto reversible = setup;
+    reversible.collision = CollisionDetection::None;
+    reversible.g = 1e-30;
+    if (auto rev = Simulation::create(reversible))
+    {
+        auto const start = std::vector(rev->particles().begin(), rev->particles().end());
+        check(rev->supports_backward(), "SEI supports backward integration");
+        rev->step(200);
+        check(rev->set_backward(true), "SEI set backward");
+        rev->step(200);
+        double max_error = 0.0;
+        for (auto const [p, q] : std::views::zip(start, rev->particles()))
+            max_error = std::max({ max_error, std::abs(p.x - q.x), std::abs(p.y - q.y), std::abs(p.z - q.z) });
+        std::println("    SEI forward and back: max position error {:.2e} m", max_error);
+        check(near(rev->time(), 0.0, 1e-6) && max_error < 1e-6, "SEI integrates back to the initial conditions");
+    }
+    else
+    {
+        check(false, std::format("sheet without collisions builds: {}", rev.error()));
+    }
+
+    // Validation.
+    auto invalid = [&](auto modify, std::string_view what) {
+        auto bad = setup;
+        modify(bad);
+        check(!bad.validate().empty(), what);
+    };
+    invalid([](SimulationSetup& s) { s.integrator.type = IntegratorType::IAS15; }, "shear needs SEI");
+    invalid([](SimulationSetup& s) { s.shearing_sheet.omega = 0.0; }, "OMEGA must be positive");
+    invalid([](SimulationSetup& s) { s.move_to_com = true; }, "no move to COM in the sheet");
+    invalid([](SimulationSetup& s) {
+        s.boundary.type = BoundaryCondition::None;
+        s.integrator.type = IntegratorType::IAS15;
+    }, "tree and ring need a box");
+    invalid([](SimulationSetup& s) {
+        s.boundary.type = BoundaryCondition::Periodic;
+        s.integrator.type = IntegratorType::WHFast;
+    }, "tree gravity needs a compatible integrator");
+    invalid([](SimulationSetup& s) { s.opening_angle = 0.0; }, "opening angle must be positive");
+    invalid([](SimulationSetup& s) { s.ring.surface_density = 1e6; }, "too many ring particles");
+    invalid([](SimulationSetup& s) { s.ring.thickness = 10.0; }, "ring too thick for the box");
+    invalid([](SimulationSetup& s) { s.ring.radius_max = 0.5; }, "ring radii ordered");
+    invalid([](SimulationSetup& s) {
+        s.hard_sphere.restitution = RestitutionModel::Constant;
+        s.hard_sphere.epsilon = 1.5;
+    }, "coefficient of restitution at most 1");
+
+    // Code export.
+    auto const python = export_python(setup);
+    for (auto const needle : { "sim.integrator = \"sei\"", "sim.boundary = \"shear\"", "sim.gravity = \"tree\"",
+             "sim.collision = \"tree\"", "sim.OMEGA = 0.00013143527", "sim.coefficient_of_restitution = ",
+             "sim.minimum_collision_velocity = ", "sim.rand_seed = 1", "reb_random_powerlaw",
+             "sim.N_ghost_x, sim.N_ghost_y, sim.N_ghost_z = 2, 2, 0" })
+        check(python.find(needle) != std::string::npos, std::format("python export contains {}", needle));
+    auto const c = export_c(setup);
+    for (auto const needle : { "reb_simulation_set_integrator(r, \"sei\");", "r->boundary = REB_BOUNDARY_SHEAR;",
+             "r->gravity = REB_GRAVITY_TREE;", "r->collision = REB_COLLISION_TREE;", "r->OMEGA = 0.00013143527;",
+             "r->coefficient_of_restitution = coefficient_of_restitution;", "r->rand_seed = 1;",
+             "r->N_ghost_x = 2; r->N_ghost_y = 2; r->N_ghost_z = 0;" })
+        check(c.find(needle) != std::string::npos, std::format("C export contains {}", needle));
+}
+
 int run_tests()
 {
     std::vector<std::pair<std::string_view, std::function<void()>>> const tests {
@@ -1177,6 +1355,7 @@ int run_tests()
         { "MEGNO and Lyapunov exponent", megno_indicators },
         { "integrator options", integrator_options },
         { "SABA, EOS and JANUS", additional_integrators },
+        { "shearing sheet and rings", shearing_sheet },
     };
     for (auto const& [name, test] : tests)
     {

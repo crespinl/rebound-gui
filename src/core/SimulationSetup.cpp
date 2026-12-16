@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <ranges>
 
 namespace rgui
@@ -36,6 +37,42 @@ SabaTypeInfo const& saba_type_info(SabaType type)
 {
     auto const it = std::ranges::find(saba_types, type, &SabaTypeInfo::type);
     return it != saba_types.end() ? *it : *std::ranges::find(saba_types, SabaType::SABA10_6_4, &SabaTypeInfo::type);
+}
+
+double coefficient_of_restitution(HardSphereSettings const& settings, double v)
+{
+    switch (settings.restitution)
+    {
+    case RestitutionModel::Elastic:
+        return 1.0;
+    case RestitutionModel::Constant:
+        return settings.epsilon;
+    case RestitutionModel::Bridges:
+        // Same form as in REBOUND's shearing sheet example: 0.32 (v / 1 cm/s)^-0.234.
+        return std::clamp(std::pow(std::abs(v) / settings.bridges_v_c, -0.234), 0.0, 1.0);
+    }
+    return 1.0;
+}
+
+double RingPatch::mean_radius_power(double k) const
+{
+    if (radius_max == radius_min)
+        return std::pow(radius_min, k);
+    // Integral of r^p between the radii (dN/dr ~ r^slope).
+    auto const integral = [&](double p) {
+        if (std::abs(p + 1.0) < 1e-12)
+            return std::log(radius_max / radius_min);
+        return (std::pow(radius_max, p + 1.0) - std::pow(radius_min, p + 1.0)) / (p + 1.0);
+    };
+    return integral(radius_slope + k) / integral(radius_slope);
+}
+
+double RingPatch::expected_count(double area) const
+{
+    if (!(radius_min > 0.0) || !(radius_max >= radius_min) || !(particle_density > 0.0))
+        return 0.0;
+    double const mean_mass = particle_density * 4.0 / 3.0 * std::numbers::pi * mean_radius_power(3.0);
+    return surface_density * area / mean_mass;
 }
 
 std::array<double, 3> BoundarySettings::box_size() const
@@ -129,11 +166,77 @@ std::vector<std::string> SimulationSetup::validate() const
         if (collision != CollisionDetection::None && collision_resolution == CollisionResolution::HardSphere)
             issues.emplace_back("JANUS does not support hard sphere collisions (the bounces would be lost).");
         break;
+    case IntegratorType::SEI: // OMEGA is checked with the shearing sheet below
+        break;
     }
 
-    if (integrator.type == IntegratorType::Mercurius && collision == CollisionDetection::Line)
+    if (integrator.type == IntegratorType::Mercurius && collision != CollisionDetection::None
+        && collision != CollisionDetection::Direct)
         issues.emplace_back("MERCURIUS only supports the 'Direct' collision search.");
-    if (collision != CollisionDetection::None
+    if (integrator.type == IntegratorType::TRACE
+        && (collision == CollisionDetection::Tree || collision == CollisionDetection::LineTree))
+        issues.emplace_back("TRACE only supports the 'Direct' and 'Line' collision searches.");
+    bool const tree_collisions = collision == CollisionDetection::Tree || collision == CollisionDetection::LineTree;
+    if ((gravity == GravityMode::Tree || tree_collisions) && boundary.type == BoundaryCondition::None)
+        issues.emplace_back("Tree gravity and tree collision searches need a simulation box (set a boundary).");
+    if (gravity == GravityMode::Tree)
+    {
+        if (!supports_tree_gravity(integrator.type))
+            issues.emplace_back(std::format("Tree gravity is not supported by {}. Use IAS15, Leapfrog, SEI or JANUS.",
+                integrator_description(integrator.type).label));
+        if (!(opening_angle > 0.0 && opening_angle <= 1.5))
+            issues.emplace_back("The opening angle of the tree must be between 0 and 1.5 (0.5 is a common choice).");
+    }
+    if (collision != CollisionDetection::None && collision_resolution == CollisionResolution::HardSphere)
+    {
+        if (hard_sphere.restitution == RestitutionModel::Constant && !(hard_sphere.epsilon >= 0.0 && hard_sphere.epsilon <= 1.0))
+            issues.emplace_back("The coefficient of restitution must be between 0 and 1.");
+        if (hard_sphere.restitution == RestitutionModel::Bridges && !(hard_sphere.bridges_v_c > 0.0))
+            issues.emplace_back("The velocity scale of the Bridges et al. law must be positive.");
+        if (!(hard_sphere.minimum_velocity >= 0.0))
+            issues.emplace_back("The minimum collision velocity cannot be negative.");
+    }
+
+    // Shearing sheet.
+    if (is_shearing_sheet())
+    {
+        if (!(shearing_sheet.omega > 0.0) || !std::isfinite(shearing_sheet.omega))
+            issues.emplace_back("The shearing sheet needs a positive orbital frequency OMEGA.");
+        if (!(shearing_sheet.omega_z >= 0.0) || !std::isfinite(shearing_sheet.omega_z))
+            issues.emplace_back("The vertical frequency OMEGAZ cannot be negative (0 means OMEGA).");
+        if (move_to_com)
+            issues.emplace_back("Do not move to the center of mass frame in the shearing sheet: it would add a "
+                                "velocity to the shear flow (uncheck 'Move to center of mass frame').");
+    }
+    // Only SEI includes the Coriolis and tidal forces of the rotating frame.
+    if (boundary.type == BoundaryCondition::Shear && integrator.type != IntegratorType::SEI)
+        issues.emplace_back("The shear boundary needs the SEI integrator.");
+    if (ring.enabled)
+    {
+        auto const ring_issues = issues.size();
+        if (boundary.type == BoundaryCondition::None)
+            issues.emplace_back("The ring patch fills the simulation box: set a boundary (usually 'Shear').");
+        if (!(ring.surface_density > 0.0) || !(ring.particle_density > 0.0))
+            issues.emplace_back("The surface density and the particle density of the ring must be positive.");
+        if (!(ring.radius_min > 0.0) || !(ring.radius_max >= ring.radius_min))
+            issues.emplace_back("Ring particle radii must satisfy 0 < minimum radius <= maximum radius.");
+        if (!(ring.thickness >= 0.0))
+            issues.emplace_back("The ring thickness cannot be negative.");
+        if (boundary.type != BoundaryCondition::None && issues.size() == ring_issues)
+        {
+            auto const size = boundary.box_size();
+            if (double const n = ring.expected_count(size[0] * size[1]); n > max_ring_particles)
+                issues.emplace_back(std::format("The ring patch would have about {:.0f} particles (maximum {:.0f}): "
+                                                "use a smaller box or a lower surface density.",
+                    n, max_ring_particles));
+            // Particles drawn outside of the box are refused: 6 sigma keeps
+            // the probability negligible even with the maximum count.
+            if (ring.thickness * 6.0 > size[2] / 2.0)
+                issues.emplace_back("The ring is too thick for the box: its height must be at least 12 times the "
+                                    "thickness (increase the root box size or the number of root boxes in z).");
+        }
+    }
+    if (collision != CollisionDetection::None && !ring.enabled
         && std::ranges::none_of(bodies, [](BodySpec const& b) { return b.radius > 0.0; }))
         issues.emplace_back("Collision detection is on but no body has a non-zero radius.");
 
@@ -144,7 +247,7 @@ std::vector<std::string> SimulationSetup::validate() const
         if (std::ranges::any_of(boundary.root_boxes, [](int n) { return n < 1; }))
             issues.emplace_back("The box needs at least one root box along each axis.");
     }
-    if (boundary.type == BoundaryCondition::Periodic)
+    if (boundary.type == BoundaryCondition::Periodic || boundary.type == BoundaryCondition::Shear)
     {
         if (std::ranges::any_of(boundary.ghost_boxes, [](int n) { return n < 0; }))
             issues.emplace_back("The number of ghost boxes cannot be negative.");
@@ -152,13 +255,14 @@ std::vector<std::string> SimulationSetup::validate() const
         // Jacobi coordinates with their own gravity, and JANUS on integer
         // copies of the particles: wrapping positions breaks them.
         auto const t = integrator.type;
-        if (t != IntegratorType::IAS15 && t != IntegratorType::Leapfrog && t != IntegratorType::BS)
+        if (boundary.type == BoundaryCondition::Periodic && t != IntegratorType::IAS15 && t != IntegratorType::Leapfrog
+            && t != IntegratorType::BS)
             issues.emplace_back(std::format("{} does not support periodic boundaries. Use IAS15, Leapfrog or "
                                             "Bulirsch-Stoer.",
                 integrator_description(t).label));
         // REBOUND's compensated summation does not loop over ghost boxes.
         if (gravity == GravityMode::Compensated && std::ranges::any_of(boundary.ghost_boxes, [](int n) { return n > 0; }))
-            issues.emplace_back("Compensated gravity ignores ghost boxes: use basic gravity with periodic boundaries.");
+            issues.emplace_back("Compensated gravity ignores ghost boxes: use basic or tree gravity with ghost boxes.");
     }
 
     if (chaos.megno)
@@ -176,8 +280,8 @@ std::vector<std::string> SimulationSetup::validate() const
             issues.emplace_back("MEGNO with WHFast needs the default kernel.");
         if (t == IntegratorType::WHFast && integrator.whfast_corrector2)
             issues.emplace_back("MEGNO with WHFast does not support the second corrector.");
-        if (gravity == GravityMode::Compensated && t != IntegratorType::WHFast)
-            issues.emplace_back("MEGNO needs basic gravity: REBOUND has no compensated variational gravity.");
+        if (gravity != GravityMode::Basic && t != IntegratorType::WHFast)
+            issues.emplace_back("MEGNO needs basic gravity: REBOUND has no variational version of the others.");
         // Removing particles is impossible with variational particles, and
         // collision kicks are not part of the variational equations.
         if (collision != CollisionDetection::None && collision_resolution != CollisionResolution::Halt)

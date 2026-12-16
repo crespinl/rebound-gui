@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <numbers>
 #include <ranges>
 #include <system_error>
 #include <utility>
@@ -149,6 +150,8 @@ void apply_integrator(reb_simulation& r, IntegratorSettings const& s)
         janus->scale_vel = s.janus_scale_vel;
         break;
     }
+    case IntegratorType::SEI: // OMEGA is a property of the simulation (apply_physics)
+        break;
     }
     apply_integrator_functions(r, s);
 }
@@ -159,6 +162,16 @@ void apply_physics(reb_simulation& r, SimulationSetup const& setup)
     r.softening = setup.softening;
     if (setup.gravity == GravityMode::Compensated && supports_compensated_gravity(setup.integrator.type))
         r.gravity = reb_simulation::REB_GRAVITY_COMPENSATED;
+    if (setup.gravity == GravityMode::Tree)
+    {
+        r.gravity = reb_simulation::REB_GRAVITY_TREE;
+        r.opening_angle2 = setup.opening_angle * setup.opening_angle;
+    }
+    if (setup.is_shearing_sheet())
+    {
+        r.OMEGA = setup.shearing_sheet.omega;
+        r.OMEGAZ = setup.shearing_sheet.omega_z > 0.0 ? setup.shearing_sheet.omega_z : -1.0; // -1: same as OMEGA
+    }
 
     switch (setup.collision)
     {
@@ -171,7 +184,16 @@ void apply_physics(reb_simulation& r, SimulationSetup const& setup)
     case CollisionDetection::Line:
         r.collision = reb_simulation::REB_COLLISION_LINE;
         break;
+    case CollisionDetection::Tree:
+        r.collision = reb_simulation::REB_COLLISION_TREE;
+        break;
+    case CollisionDetection::LineTree:
+        r.collision = reb_simulation::REB_COLLISION_LINETREE;
+        break;
     }
+    r.minimum_collision_velocity = setup.collision_resolution == CollisionResolution::HardSphere
+        ? setup.hard_sphere.minimum_velocity
+        : 0.0;
     if (setup.collision != CollisionDetection::None)
     {
         switch (setup.collision_resolution)
@@ -201,7 +223,7 @@ void apply_boundary(reb_simulation& r, BoundarySettings const& b)
     r.N_root_x = static_cast<std::size_t>(b.root_boxes[0]);
     r.N_root_y = static_cast<std::size_t>(b.root_boxes[1]);
     r.N_root_z = static_cast<std::size_t>(b.root_boxes[2]);
-    if (b.type == BoundaryCondition::Periodic)
+    if (b.type == BoundaryCondition::Periodic || b.type == BoundaryCondition::Shear)
     {
         r.N_ghost_x = b.ghost_boxes[0];
         r.N_ghost_y = b.ghost_boxes[1];
@@ -226,6 +248,9 @@ std::optional<BoundarySettings> read_boundary(reb_simulation const& r)
     case reb_simulation::REB_BOUNDARY_PERIODIC:
         b.type = BoundaryCondition::Periodic;
         break;
+    case reb_simulation::REB_BOUNDARY_SHEAR:
+        b.type = BoundaryCondition::Shear;
+        break;
     default:
         return std::nullopt;
     }
@@ -233,6 +258,12 @@ std::optional<BoundarySettings> read_boundary(reb_simulation const& r)
     b.root_boxes = { static_cast<int>(r.N_root_x), static_cast<int>(r.N_root_y), static_cast<int>(r.N_root_z) };
     b.ghost_boxes = { r.N_ghost_x, r.N_ghost_y, r.N_ghost_z };
     return b;
+}
+
+// REBOUND's callback; the parameters are owned by the Simulation (r->extras).
+double restitution_callback(reb_simulation const* const r, double v)
+{
+    return coefficient_of_restitution(*static_cast<HardSphereSettings const*>(r->extras), v);
 }
 
 // Function pointers are not saved in REBOUND binary files.
@@ -365,6 +396,8 @@ std::optional<IntegratorSettings> read_integrator(reb_simulation const& r)
         s.janus_scale_vel = janus->scale_vel;
         break;
     }
+    case IntegratorType::SEI:
+        break;
     }
     return s;
 }
@@ -480,6 +513,7 @@ std::expected<Simulation, std::string> Simulation::create(SimulationSetup const&
 
     apply_integrator(r, setup.integrator);
     apply_physics(r, setup);
+    simulation.set_hard_sphere(setup);
 
     for (auto const [index, body] : std::views::enumerate(setup.bodies))
     {
@@ -494,6 +528,9 @@ std::expected<Simulation, std::string> Simulation::create(SimulationSetup const&
         reb_particle_set_name(&r.particles[r.N - 1], name.c_str());
         simulation.m_colors_by_name[name] = body.color;
     }
+
+    if (setup.ring.enabled)
+        simulation.add_ring_patch(setup);
 
     if (auto const active = setup.active_particle_count())
         r.N_active = *active;
@@ -576,33 +613,48 @@ std::expected<Simulation::Loaded, std::string> Simulation::load_from_file(std::f
     }
     if (raw->gravity == reb_simulation::REB_GRAVITY_COMPENSATED)
         base.gravity = GravityMode::Compensated;
+    if (raw->gravity == reb_simulation::REB_GRAVITY_TREE)
+    {
+        base.gravity = GravityMode::Tree;
+        base.opening_angle = std::sqrt(raw->opening_angle2);
+    }
     switch (raw->collision)
     {
     case reb_simulation::REB_COLLISION_DIRECT:
-    case reb_simulation::REB_COLLISION_TREE:
         base.collision = CollisionDetection::Direct;
         break;
+    case reb_simulation::REB_COLLISION_TREE:
+        base.collision = CollisionDetection::Tree;
+        break;
     case reb_simulation::REB_COLLISION_LINE:
-    case reb_simulation::REB_COLLISION_LINETREE:
         base.collision = CollisionDetection::Line;
+        break;
+    case reb_simulation::REB_COLLISION_LINETREE:
+        base.collision = CollisionDetection::LineTree;
         break;
     default:
         base.collision = CollisionDetection::None;
         break;
     }
+    base.boundary = read_boundary(*raw).value_or(BoundarySettings {});
+    base.shearing_sheet.omega = raw->OMEGA;
+    base.shearing_sheet.omega_z = raw->OMEGAZ > 0.0 && raw->OMEGAZ != raw->OMEGA ? raw->OMEGAZ : 0.0;
     if (base.collision != CollisionDetection::None)
     {
         // Function pointers are not stored in REBOUND files.
-        notes.emplace_back("Collision resolution is not stored in REBOUND files; using 'merge'.");
-        apply_physics(*raw, base);
+        notes.emplace_back(base.is_shearing_sheet()
+                ? "Collision resolution is not stored in REBOUND files; using hard spheres with REBOUND's default "
+                  "(elastic) coefficient of restitution."
+                : "Collision resolution is not stored in REBOUND files; using 'merge'.");
+        if (base.is_shearing_sheet())
+        {
+            base.collision_resolution = CollisionResolution::HardSphere;
+            base.hard_sphere.minimum_velocity = raw->minimum_collision_velocity;
+        }
+        restore_function_pointers(*raw, base);
+        if (base.collision_resolution == CollisionResolution::Merge)
+            raw->track_energy_offset = 1;
     }
-
-    if (raw->boundary == reb_simulation::REB_BOUNDARY_SHEAR)
-    {
-        notes.emplace_back("The shearing-sheet boundary is not supported by the GUI; using periodic boundaries.");
-        raw->boundary = reb_simulation::REB_BOUNDARY_PERIODIC;
-    }
-    base.boundary = read_boundary(*raw).value_or(BoundarySettings {});
     // The MEGNO state (variational particles and running sums) is in the file.
     base.chaos.megno = raw->calculate_megno != 0;
     base.chaos.seed = raw->rand_seed;
@@ -663,6 +715,7 @@ std::expected<Simulation, std::string> Simulation::deserialize(std::string_view 
     auto& r = simulation.raw();
     r.save_messages = 1;
     restore_function_pointers(r, setup);
+    simulation.set_hard_sphere(setup);
     for (std::size_t i = 0; i < r.N; ++i)
     {
         auto const name = r.particles[i].name ? std::string(r.particles[i].name) : std::format("body{}", i);
@@ -679,9 +732,54 @@ std::expected<Simulation, std::string> Simulation::deserialize(std::string_view 
     return simulation;
 }
 
+void Simulation::set_hard_sphere(SimulationSetup const& setup)
+{
+    auto& r = *m_sim;
+    bool const custom = setup.collision != CollisionDetection::None
+        && setup.collision_resolution == CollisionResolution::HardSphere
+        && setup.hard_sphere.restitution != RestitutionModel::Elastic;
+    if (!custom)
+    {
+        r.coefficient_of_restitution = nullptr; // elastic
+        return;
+    }
+    m_hard_sphere = std::make_unique<HardSphereSettings>(setup.hard_sphere);
+    r.extras = m_hard_sphere.get();
+    r.coefficient_of_restitution = restitution_callback;
+}
+
+void Simulation::add_ring_patch(SimulationSetup const& setup)
+{
+    // Same algorithm and order of random draws as REBOUND's shearing sheet
+    // example, so that exported scripts generate the same particles.
+    auto& r = *m_sim;
+    auto const& ring = setup.ring;
+    auto const size = setup.boundary.box_size();
+    r.rand_seed = ring.seed;
+    double const total_mass = ring.surface_density * size[0] * size[1];
+    double mass = 0.0;
+    std::size_t index = 0;
+    while (mass < total_mass)
+    {
+        reb_particle p {};
+        p.x = reb_random_uniform(&r, -size[0] / 2.0, size[0] / 2.0);
+        p.y = reb_random_uniform(&r, -size[1] / 2.0, size[1] / 2.0);
+        p.z = reb_random_normal(&r, ring.thickness * ring.thickness); // REBOUND takes the variance
+        p.vy = -1.5 * p.x * setup.shearing_sheet.omega;
+        p.r = reb_random_powerlaw(&r, ring.radius_min, ring.radius_max, ring.radius_slope);
+        p.m = ring.particle_density * 4.0 / 3.0 * std::numbers::pi * p.r * p.r * p.r;
+        reb_simulation_add(&r, p);
+        auto const name = std::format("ring{}", index++);
+        reb_particle_set_name(&r.particles[r.N - 1], name.c_str());
+        m_colors_by_name[name] = ring.color;
+        mass += p.m;
+    }
+}
+
 void Simulation::reset_conservation_reference()
 {
-    m_initial_energy = energy();
+    // O(N^2), and not conserved in a shearing sheet: skipped there.
+    m_initial_energy = is_shearing_sheet() ? 0.0 : energy();
     m_initial_angular_momentum = angular_momentum();
 }
 
@@ -939,6 +1037,46 @@ double Simulation::relative_angular_momentum_error() const
     double const norm0 = std::sqrt(l0.x * l0.x + l0.y * l0.y + l0.z * l0.z);
     double const diff = std::sqrt(dx * dx + dy * dy + dz * dz);
     return norm0 > 0.0 ? diff / norm0 : diff;
+}
+
+Simulation::SheetStatistics Simulation::sheet_statistics() const
+{
+    SheetStatistics stats;
+    double const omega = m_sim->OMEGA;
+    // Velocity relative to the Keplerian shear flow vy = -1.5 OMEGA x.
+    auto const peculiar = [omega](reb_particle const& p) {
+        return std::array { p.vx, p.vy + 1.5 * omega * p.x, p.vz };
+    };
+    double mass = 0.0;
+    double cross_section = 0.0;
+    std::array<double, 3> mean {};
+    for (auto const& p : particles())
+    {
+        mass += p.m;
+        cross_section += std::numbers::pi * p.r * p.r;
+        auto const v = peculiar(p);
+        for (std::size_t k = 0; k < 3; ++k)
+            mean[k] += p.m * v[k];
+    }
+    if (mass > 0.0)
+    {
+        double v2 = 0.0, z2 = 0.0;
+        for (auto const& p : particles())
+        {
+            auto const v = peculiar(p);
+            for (std::size_t k = 0; k < 3; ++k)
+            {
+                double const dv = v[k] - mean[k] / mass;
+                v2 += p.m * dv * dv;
+            }
+            z2 += p.m * p.z * p.z;
+        }
+        stats.velocity_dispersion = std::sqrt(v2 / mass);
+        stats.rms_height = std::sqrt(z2 / mass);
+    }
+    if (auto const size = box_size())
+        stats.optical_depth = cross_section / ((*size)[0] * (*size)[1]);
+    return stats;
 }
 
 std::string_view Simulation::name_of(std::size_t index) const

@@ -45,6 +45,7 @@ enum class IntegratorType
     SABA,
     EOS,
     JANUS,
+    SEI,
 };
 
 struct IntegratorDescription
@@ -86,6 +87,10 @@ inline constexpr std::array integrator_descriptions {
     IntegratorDescription { IntegratorType::JANUS, "JANUS", "janus",
         "Symplectic integrator with integer arithmetic (Rein & Tamayo 2018): exactly time-reversible, integrating "
         "forward then backward returns bit for bit to the start. Fixed timestep.",
+        true, true },
+    IntegratorDescription { IntegratorType::SEI, "SEI", "sei",
+        "Symplectic epicycle integrator (Rein & Tremaine 2011) for the shearing sheet: Hill's equations in a "
+        "local frame rotating at the orbital frequency OMEGA. For planetary rings. Fixed timestep.",
         true, true },
 };
 
@@ -312,6 +317,7 @@ enum class GravityMode
 {
     Basic,
     Compensated,
+    Tree, // Barnes-Hut tree, O(N log N); needs a simulation box
 };
 
 enum class CollisionDetection
@@ -319,7 +325,42 @@ enum class CollisionDetection
     None,
     Direct,
     Line,
+    Tree,     // tree based search, O(N log N); needs a simulation box
+    LineTree, // tree based search for collisions during the step
 };
+
+// Whether tree gravity can be used with this integrator (the tree code does
+// not skip the interactions that WHFast-like integrators handle themselves).
+constexpr bool supports_tree_gravity(IntegratorType type)
+{
+    return type == IntegratorType::IAS15 || type == IntegratorType::Leapfrog || type == IntegratorType::SEI
+        || type == IntegratorType::JANUS;
+}
+
+// Coefficient of restitution of hard sphere collisions: ratio of the normal
+// relative velocities after and before the collision.
+enum class RestitutionModel
+{
+    Elastic,  // 1 (REBOUND's default)
+    Constant, // constant epsilon
+    Bridges,  // epsilon = min(1, (|v| / v_c)^-0.234), Bridges, Hatzes & Lin (1984), for ice
+};
+
+struct HardSphereSettings
+{
+    RestitutionModel restitution = RestitutionModel::Elastic;
+    double epsilon = 0.5;  // Constant
+    double bridges_v_c = 7.68e-5; // Bridges: velocity scale v_c (7.68e-5 m/s for ice, in simulation units)
+    // REBOUND's minimum_collision_velocity: the separation velocity is at least
+    // this times the radius of the smaller particle (avoids particles sinking
+    // into each other). In 1 / time.
+    double minimum_velocity = 0.0;
+
+    friend bool operator==(HardSphereSettings const&, HardSphereSettings const&) = default;
+};
+
+// Coefficient of restitution for a normal impact velocity v.
+double coefficient_of_restitution(HardSphereSettings const& settings, double v);
 
 enum class CollisionResolution
 {
@@ -329,12 +370,23 @@ enum class CollisionResolution
 };
 
 // What happens at the edges of the simulation box (values match REBOUND's enum).
-// REBOUND's shearing-sheet boundary is not offered: it needs the SEI integrator.
 enum class BoundaryCondition
 {
     None = 0,     // infinite space, no box
     Open = 1,     // particles leaving the box are removed
     Periodic = 2, // particles leaving the box re-enter on the opposite side
+    Shear = 3,    // shearing sheet: periodic, with the shift of the shear flow (needs SEI)
+};
+
+// Local frame rotating with a ring at the orbital frequency OMEGA (Hill's
+// approximation): x is radial, y azimuthal (direction of motion), z vertical.
+// Used by the SEI integrator and the shear boundary.
+struct ShearingSheetSettings
+{
+    double omega = 0.0;   // orbital (epicyclic) frequency, 1 / time
+    double omega_z = 0.0; // vertical frequency; 0 means OMEGA
+
+    friend bool operator==(ShearingSheetSettings const&, ShearingSheetSettings const&) = default;
 };
 
 struct BoundarySettings
@@ -344,7 +396,7 @@ struct BoundarySettings
     // `root_size`): its size is root_size * root_boxes along each axis.
     double root_size = 10.0;
     std::array<int, 3> root_boxes { 1, 1, 1 };
-    // Periodic only: number of ghost copies of the box on each side whose
+    // Periodic and shear: number of ghost copies of the box on each side whose
     // gravity is included (0 ignores the gravity of the periodic images).
     std::array<int, 3> ghost_boxes { 1, 1, 1 };
 
@@ -420,6 +472,34 @@ struct BodySpec
     friend bool operator==(BodySpec const&, BodySpec const&) = default;
 };
 
+// Patch of a planetary ring filling the simulation box (shearing sheet), as in
+// REBOUND's shearing sheet example: particles are added with REBOUND's random
+// generator until the surface density is reached. Positions are uniform in x
+// and y, Gaussian in z, velocities follow the shear flow vy = -3/2 OMEGA x.
+struct RingPatch
+{
+    bool enabled = false;
+    double surface_density = 400.0; // mass / length^2
+    double particle_density = 400.0; // mass / length^3
+    double radius_min = 1.0;
+    double radius_max = 4.0;
+    double radius_slope = -3.0; // power law index of the size distribution dN/dr ~ r^slope
+    double thickness = 1.0;     // standard deviation of z
+    unsigned seed = 0;          // REBOUND's rand_seed
+    Color color { 0.85f, 0.78f, 0.62f };
+
+    // Expected number of particles for a box of the given area.
+    // Mean of r^k over the size distribution.
+    double mean_radius_power(double k) const;
+    // Expected number of particles in a box of the given area (x times y).
+    double expected_count(double area) const;
+
+    friend bool operator==(RingPatch const&, RingPatch const&) = default;
+};
+
+// Largest ring patch accepted.
+inline constexpr double max_ring_particles = 100'000;
+
 // ---------------------------------------------------------------------------
 // Full description of the initial state of a simulation. This is what the
 // user edits in the GUI; a reb_simulation is built from it.
@@ -433,12 +513,16 @@ struct SimulationSetup
 
     IntegratorSettings integrator;
     GravityMode gravity = GravityMode::Basic;
+    double opening_angle = 0.5; // tree gravity: REBOUND's opening_angle2 is its square
     double softening = 0.0;
 
     CollisionDetection collision = CollisionDetection::None;
     CollisionResolution collision_resolution = CollisionResolution::Merge;
+    HardSphereSettings hard_sphere;
 
     BoundarySettings boundary;
+    ShearingSheetSettings shearing_sheet;
+    RingPatch ring;
 
     ChaosSettings chaos;
 
@@ -449,6 +533,12 @@ struct SimulationSetup
     // Number of active (massive) particles if all massless bodies come after
     // the massive ones, which lets REBOUND skip their gravity. Otherwise empty.
     std::optional<std::size_t> active_particle_count() const;
+
+    // Local rotating frame of a planetary ring (SEI integrator or shear boundary).
+    bool is_shearing_sheet() const
+    {
+        return integrator.type == IntegratorType::SEI || boundary.type == BoundaryCondition::Shear;
+    }
 
     // Human readable problems that prevent building the simulation.
     std::vector<std::string> validate() const;

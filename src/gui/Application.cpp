@@ -93,6 +93,11 @@ bool Application::load_preset(std::size_t index)
         return false;
     m_setup_panel.preset_index = static_cast<int>(index);
     load_setup(list[index].make());
+    if (list[index].playback_speed > 0.0)
+    {
+        m_speed = list[index].playback_speed;
+        m_max_speed = false;
+    }
     m_project_path.reset();
     mark_saved();
     return true;
@@ -177,6 +182,7 @@ void Application::advance()
     if (!m_running || !m_simulation)
     {
         m_measured_speed = 0.0;
+        m_speed_window = {};
         m_playback_clock.reset();
         return;
     }
@@ -266,8 +272,15 @@ void Application::advance()
     if (sim.time() != t0)
         m_viewport.record_trails(sim);
 
-    double const instant_speed = std::abs(sim.time() - t0) / real_dt;
-    m_measured_speed = m_measured_speed == 0.0 ? instant_speed : 0.9 * m_measured_speed + 0.1 * instant_speed;
+    // Measured over windows of at least half a second: with long timesteps,
+    // most frames do not integrate (they wait for the playback clock).
+    m_speed_window.simulated += std::abs(sim.time() - t0);
+    m_speed_window.real += real_dt;
+    if (m_speed_window.real >= 0.5)
+    {
+        m_measured_speed = m_speed_window.simulated / m_speed_window.real;
+        m_speed_window = {};
+    }
 
     if (stop_time && direction * (sim.time() - *stop_time) >= 0.0)
     {
@@ -387,6 +400,7 @@ void Application::reset_diagnostics()
 {
     m_diagnostics.clear();
     m_measured_speed = 0.0;
+    m_speed_window = {};
     m_log_dt_average.reset();
     m_timestep_warned = false;
     sample_diagnostics(true);
@@ -401,8 +415,12 @@ void Application::sample_diagnostics(bool force)
         return;
     m_last_sample = now;
 
-    m_current_energy_error = m_simulation->relative_energy_error();
-    m_current_angular_momentum_error = m_simulation->relative_angular_momentum_error();
+    // The energy is O(N^2) and not conserved in a shearing sheet.
+    bool const sheet = m_simulation->is_shearing_sheet();
+    m_current_energy_error = sheet ? std::numeric_limits<double>::quiet_NaN() : m_simulation->relative_energy_error();
+    m_current_angular_momentum_error
+        = sheet ? std::numeric_limits<double>::quiet_NaN() : m_simulation->relative_angular_momentum_error();
+    m_current_sheet = sheet ? m_simulation->sheet_statistics() : Simulation::SheetStatistics {};
     m_current_megno = m_simulation->megno();
     m_current_lyapunov = m_simulation->lyapunov();
     auto const t = static_cast<float>(m_simulation->time());
@@ -410,8 +428,10 @@ void Application::sample_diagnostics(bool force)
         return;
     float const megno = m_simulation->computes_megno() ? static_cast<float>(m_current_megno)
                                                        : std::numeric_limits<float>::quiet_NaN();
-    m_diagnostics.push_back(
-        { t, safe_log10(m_current_energy_error), safe_log10(m_current_angular_momentum_error), megno });
+    float const nan = std::numeric_limits<float>::quiet_NaN();
+    m_diagnostics.push_back({ t, safe_log10(m_current_energy_error), safe_log10(m_current_angular_momentum_error),
+        megno, sheet ? static_cast<float>(m_current_sheet.velocity_dispersion) : nan,
+        sheet ? static_cast<float>(m_current_sheet.rms_height) : nan });
     if (m_diagnostics.size() > max_diagnostic_samples)
     {
         // Decimate: keep every other sample so the plot covers the whole run.
@@ -749,6 +769,17 @@ void Application::draw_control_panel()
         }
         if (m_running)
             ImGui::Text("Actual: %.3g %s/s", m_measured_speed, time_unit().empty() ? "units" : time_unit().data());
+        // Fewer than one step per second looks frozen: the display only
+        // changes when the playback clock reaches the next step.
+        if (m_simulation && !m_max_speed && !m_frames.is_recording())
+        {
+            double const step = std::abs(m_simulation->raw().dt);
+            if (step > m_speed)
+                text_wrapped_colored(warning_color,
+                    std::format("One step is {:.3g} {}: at this speed the simulation advances once every {:.3g} s. "
+                                "Increase the speed.",
+                        step, time_unit().empty() ? "units" : time_unit(), step / m_speed));
+        }
         ImGui::Checkbox("Stop at", &m_stop_at_enabled);
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_stop_at_enabled);
@@ -1023,11 +1054,29 @@ void Application::draw_diagnostics_panel()
         ImGui::End();
         return;
     }
-    ImGui::Text("Relative energy error |dE/E0|: %.3e", m_current_energy_error);
-    ImGui::SameLine(0, 30);
-    ImGui::Text("Relative angular momentum error: %.3e", m_current_angular_momentum_error);
-    if (m_simulation->raw().track_energy_offset)
-        ImGui::TextDisabled("Energy lost in mergers is accounted for (track_energy_offset).");
+    bool const sheet = m_simulation->is_shearing_sheet();
+    if (sheet)
+    {
+        ImGui::Text("Velocity dispersion: %.4g", m_current_sheet.velocity_dispersion);
+        ImGui::SetItemTooltip("Mass weighted rms velocity relative to the shear flow vy = -1.5 OMEGA x (simulation "
+                              "units). Collisions damp it, gravitational encounters and wakes heat it.");
+        ImGui::SameLine(0, 30);
+        ImGui::Text("Thickness (rms z): %.4g", m_current_sheet.rms_height);
+        ImGui::SameLine(0, 30);
+        ImGui::Text("Optical depth: %.4g", m_current_sheet.optical_depth);
+        ImGui::SetItemTooltip("Geometric optical depth: total cross section of the particles over the area of the "
+                              "box.");
+        ImGui::TextDisabled("Energy and angular momentum are not conserved in a shearing sheet (rotating frame, "
+                            "boundary, inelastic collisions): they are not shown.");
+    }
+    else
+    {
+        ImGui::Text("Relative energy error |dE/E0|: %.3e", m_current_energy_error);
+        ImGui::SameLine(0, 30);
+        ImGui::Text("Relative angular momentum error: %.3e", m_current_angular_momentum_error);
+        if (m_simulation->raw().track_energy_offset)
+            ImGui::TextDisabled("Energy lost in mergers is accounted for (track_energy_offset).");
+    }
 
     // Only plot the MEGNO if the whole history has it (it is reset with the simulation).
     bool const plot_megno = m_simulation->computes_megno()
@@ -1052,7 +1101,8 @@ void Application::draw_diagnostics_panel()
         float const plots = plot_megno ? 3.0f : 2.0f;
         float const height
             = std::max(60.0f, (ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing()) / plots);
-        auto plot = [&](char const* label, float DiagnosticSample::* member) {
+        // log10 plots are framed on whole decades, linear ones on their range.
+        auto plot = [&](char const* label, float DiagnosticSample::* member, bool log_scale = true) {
             std::vector<float> values;
             values.reserve(m_diagnostics.size());
             for (auto const& s : m_diagnostics)
@@ -1061,11 +1111,25 @@ void Application::draw_diagnostics_panel()
             auto const overlay = std::format("{}  (t = {:.4g} .. {:.4g})", label, m_diagnostics.front().time,
                 m_diagnostics.back().time);
             float const min_value = *minIt, max_value = *maxIt;
+            float const margin = 0.1f * std::max(max_value - min_value, std::abs(max_value) * 1e-3f);
+            float const low = log_scale ? std::floor(min_value) - 0.5f : min_value - margin;
+            float const high = log_scale ? std::ceil(max_value) + 0.5f : max_value + margin;
             ImGui::PlotLines(std::format("##{}", label).c_str(), values.data(), static_cast<int>(values.size()), 0,
-                overlay.c_str(), std::floor(min_value) - 0.5f, std::ceil(max_value) + 0.5f, ImVec2(width, height));
+                overlay.c_str(), low, high, ImVec2(width, height));
         };
-        plot("log10 |dE/E0|", &DiagnosticSample::log10_energy_error);
-        plot("log10 |dL/L0|", &DiagnosticSample::log10_angular_momentum_error);
+        // Same rule as the MEGNO: the whole history must have the quantity.
+        bool const plot_sheet = sheet
+            && std::ranges::none_of(m_diagnostics, [](DiagnosticSample const& s) { return std::isnan(s.rms_height); });
+        if (plot_sheet)
+        {
+            plot("Velocity dispersion", &DiagnosticSample::velocity_dispersion, false);
+            plot("Thickness (rms z)", &DiagnosticSample::rms_height, false);
+        }
+        else if (!sheet)
+        {
+            plot("log10 |dE/E0|", &DiagnosticSample::log10_energy_error);
+            plot("log10 |dL/L0|", &DiagnosticSample::log10_angular_momentum_error);
+        }
         if (plot_megno)
             plot("MEGNO <Y>", &DiagnosticSample::megno);
     }

@@ -258,23 +258,45 @@ bool Application::save_project_as()
 // Interface state stored in projects
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+// JSON has no NaN: it is written as null (and read back as NaN).
+std::vector<float> read_floats(json const& j, char const* key)
+{
+    std::vector<float> values;
+    auto const it = j.find(key);
+    if (it == j.end() || !it->is_array())
+        return values;
+    values.reserve(it->size());
+    for (auto const& v : *it)
+        values.push_back(v.is_number() ? v.get<float>() : std::numeric_limits<float>::quiet_NaN());
+    return values;
+}
+
+} // namespace
+
 json Application::save_gui_state() const
 {
-    json time = json::array(), energy = json::array(), angular_momentum = json::array(), megno = json::array();
-    bool const has_megno
-        = std::ranges::none_of(m_diagnostics, [](DiagnosticSample const& s) { return std::isnan(s.megno); });
+    json diagnostics = json::object();
+    // A series is only stored if the whole history has it.
+    auto const store = [&](char const* key, float DiagnosticSample::* member) {
+        if (m_diagnostics.empty()
+            || std::ranges::all_of(m_diagnostics, [&](DiagnosticSample const& s) { return std::isnan(s.*member); }))
+            return;
+        json values = json::array();
+        for (auto const& sample : m_diagnostics)
+            values.push_back(std::isnan(sample.*member) ? json(nullptr) : json(json_float(sample.*member)));
+        diagnostics[key] = std::move(values);
+    };
+    diagnostics["time"] = json::array();
     for (auto const& sample : m_diagnostics)
-    {
-        time.push_back(json_float(sample.time));
-        energy.push_back(json_float(sample.log10_energy_error));
-        angular_momentum.push_back(json_float(sample.log10_angular_momentum_error));
-        if (has_megno)
-            megno.push_back(json_float(sample.megno));
-    }
-    json diagnostics { { "time", std::move(time) }, { "log10EnergyError", std::move(energy) },
-        { "log10AngularMomentumError", std::move(angular_momentum) } };
-    if (has_megno && !m_diagnostics.empty())
-        diagnostics["megno"] = std::move(megno);
+        diagnostics["time"].push_back(json_float(sample.time));
+    store("log10EnergyError", &DiagnosticSample::log10_energy_error);
+    store("log10AngularMomentumError", &DiagnosticSample::log10_angular_momentum_error);
+    store("megno", &DiagnosticSample::megno);
+    store("velocityDispersion", &DiagnosticSample::velocity_dispersion);
+    store("rmsHeight", &DiagnosticSample::rms_height);
     return {
         { "view", m_viewport.save_state() },
         { "selected", m_viewport.selected ? json(*m_viewport.selected) : json(nullptr) },
@@ -321,17 +343,22 @@ void Application::load_gui_state(json const& state)
     }
     if (auto const it = state.find("diagnostics"); it != state.end())
     {
-        std::vector<float> time, energy, angular_momentum, megno;
-        read(*it, "time", time);
-        read(*it, "log10EnergyError", energy);
-        read(*it, "log10AngularMomentumError", angular_momentum);
-        read(*it, "megno", megno);
-        if (time.size() == energy.size() && time.size() == angular_momentum.size() && !time.empty())
+        auto const time = read_floats(*it, "time");
+        auto const energy = read_floats(*it, "log10EnergyError");
+        auto const angular_momentum = read_floats(*it, "log10AngularMomentumError");
+        auto const megno = read_floats(*it, "megno");
+        auto const dispersion = read_floats(*it, "velocityDispersion");
+        auto const height = read_floats(*it, "rmsHeight");
+        // Missing (or inconsistent) series are NaN.
+        auto const at = [&time](std::vector<float> const& values, std::size_t i) {
+            return values.size() == time.size() ? values[i] : std::numeric_limits<float>::quiet_NaN();
+        };
+        if (!time.empty())
         {
             m_diagnostics.clear();
             for (std::size_t i = 0; i < time.size(); ++i)
-                m_diagnostics.push_back({ time[i], energy[i], angular_momentum[i],
-                    megno.size() == time.size() ? megno[i] : std::numeric_limits<float>::quiet_NaN() });
+                m_diagnostics.push_back({ time[i], at(energy, i), at(angular_momentum, i), at(megno, i),
+                    at(dispersion, i), at(height, i) });
             sample_diagnostics(true); // current values, after the stored history
         }
     }

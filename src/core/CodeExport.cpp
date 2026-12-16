@@ -18,7 +18,9 @@
 
 #include "core/CodeExport.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <format>
 #include <iterator>
 #include <ranges>
@@ -76,6 +78,10 @@ std::string_view collision_name(CollisionDetection c)
         return "direct";
     case CollisionDetection::Line:
         return "line";
+    case CollisionDetection::Tree:
+        return "tree";
+    case CollisionDetection::LineTree:
+        return "linetree";
     case CollisionDetection::None:
         break;
     }
@@ -111,10 +117,55 @@ std::string_view boundary_name(BoundaryCondition b)
         return "open";
     case BoundaryCondition::Periodic:
         return "periodic";
+    case BoundaryCondition::Shear:
+        return "shear";
     case BoundaryCondition::None:
         break;
     }
     return "none";
+}
+
+// Name of a REBOUND C enum value from its Python name ("linetree" -> "LINETREE").
+std::string upper(std::string_view text)
+{
+    std::string out(text);
+    std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    return out;
+}
+
+bool has_ghost_boxes(BoundaryCondition b)
+{
+    return b == BoundaryCondition::Periodic || b == BoundaryCondition::Shear;
+}
+
+bool uses_restitution_function(SimulationSetup const& setup)
+{
+    return setup.collision != CollisionDetection::None && setup.collision_resolution == CollisionResolution::HardSphere
+        && setup.hard_sphere.restitution != RestitutionModel::Elastic;
+}
+
+bool uses_minimum_collision_velocity(SimulationSetup const& setup)
+{
+    return setup.collision != CollisionDetection::None && setup.collision_resolution == CollisionResolution::HardSphere
+        && setup.hard_sphere.minimum_velocity > 0.0;
+}
+
+// Values baked into the ring generation code. They are computed exactly as in
+// Simulation::add_ring_patch so that the generated particles are identical.
+struct RingConstants
+{
+    double half_x;
+    double half_y;
+    double variance;
+    double total_mass;
+};
+
+RingConstants ring_constants(SimulationSetup const& setup)
+{
+    auto const size = setup.boundary.box_size();
+    auto const& ring = setup.ring;
+    return { size[0] / 2.0, size[1] / 2.0, ring.thickness * ring.thickness,
+        ring.surface_density * size[0] * size[1] };
 }
 
 std::string body_label(BodySpec const& body, std::size_t index)
@@ -144,8 +195,10 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
     bool const sets_function_pointer
         = (integrator.type == IntegratorType::Mercurius && integrator.mercurius_switching != MercuriusSwitching::Mercury)
         || (integrator.type == IntegratorType::TRACE && integrator.trace_peri_switching != TracePeriSwitching::Default);
-    if (sets_function_pointer)
+    if (sets_function_pointer || setup.ring.enabled)
         line("import ctypes");
+    if (setup.ring.enabled)
+        line("import math");
     line("import rebound");
     line("");
     line("sim = rebound.Simulation()");
@@ -235,19 +288,76 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
         line("sim.integrator.scale_pos = {}", num(integrator.janus_scale_pos));
         line("sim.integrator.scale_vel = {}", num(integrator.janus_scale_vel));
         break;
+    case IntegratorType::SEI:
+        break;
     }
 
     if (setup.softening > 0.0)
         line("sim.softening = {}", num(setup.softening));
     if (uses_compensated_gravity(setup))
         line("sim.gravity = \"compensated\"");
+    if (setup.gravity == GravityMode::Tree)
+    {
+        line("sim.gravity = \"tree\"");
+        line("sim.opening_angle2 = {}  # square of the opening angle", num(setup.opening_angle * setup.opening_angle));
+    }
+    if (setup.is_shearing_sheet())
+    {
+        line("sim.OMEGA = {}  # orbital frequency of the shearing sheet", num(setup.shearing_sheet.omega));
+        if (setup.shearing_sheet.omega_z > 0.0)
+            line("sim.OMEGAZ = {}  # vertical epicyclic frequency", num(setup.shearing_sheet.omega_z));
+    }
     if (setup.collision != CollisionDetection::None)
     {
         line("sim.collision = {}", quoted(collision_name(setup.collision)));
         line("sim.collision_resolve = {}", quoted(resolve_name(setup.collision_resolution)));
         if (setup.collision_resolution == CollisionResolution::Merge)
             line("sim.track_energy_offset = 1");
+        if (uses_minimum_collision_velocity(setup))
+            line("sim.minimum_collision_velocity = {}  # multiplied by the particle radius",
+                num(setup.hard_sphere.minimum_velocity));
+        if (uses_restitution_function(setup))
+        {
+            line("");
+            if (setup.hard_sphere.restitution == RestitutionModel::Constant)
+            {
+                line("def coefficient_of_restitution(sim_pointer, v):");
+                line("    return {}", num(setup.hard_sphere.epsilon));
+            }
+            else
+            {
+                line("def coefficient_of_restitution(sim_pointer, v):");
+                line("    # Bridges et al. (1984): eps = (v / v_c)^-0.234, clamped to [0, 1]");
+                line("    if v == 0.0:");
+                line("        return 1.0");
+                line("    return min(max((abs(v) / {}) ** -0.234, 0.0), 1.0)", num(setup.hard_sphere.bridges_v_c));
+            }
+            line("sim.coefficient_of_restitution = coefficient_of_restitution");
+        }
     }
+
+    auto const python_box = [&](std::string_view comment) {
+        auto const& b = setup.boundary;
+        if (b.type == BoundaryCondition::None)
+            return;
+        line("");
+        line("{}", comment);
+        line("sim.boundary = {}", quoted(boundary_name(b.type)));
+        line("sim.root_size = {}", num(b.root_size));
+        line("sim.N_root_x, sim.N_root_y, sim.N_root_z = {}, {}, {}", b.root_boxes[0], b.root_boxes[1], b.root_boxes[2]);
+        if (has_ghost_boxes(b.type))
+            line("sim.N_ghost_x, sim.N_ghost_y, sim.N_ghost_z = {}, {}, {}", b.ghost_boxes[0], b.ghost_boxes[1],
+                b.ghost_boxes[2]);
+        else
+            line("sim.track_energy_offset = 1");
+    };
+    // The Python package refuses to add particles when a tree is used before
+    // the box exists. Otherwise the box comes last, so that bodies can start
+    // outside of it before the move to the center of mass frame.
+    bool const box_first = setup.gravity == GravityMode::Tree || setup.collision == CollisionDetection::Tree
+        || setup.collision == CollisionDetection::LineTree;
+    if (box_first)
+        python_box("# Before adding the particles: the tree needs the simulation box.");
 
     line("");
     for (auto const [i, body] : std::views::enumerate(setup.bodies))
@@ -271,24 +381,38 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
         }
     }
 
+    if (setup.ring.enabled)
+    {
+        auto const& ring = setup.ring;
+        auto const c = ring_constants(setup);
+        line("");
+        line("# Ring patch: same algorithm and random draws as REBOUND's shearing sheet example.");
+        line("for _f in (\"reb_random_uniform\", \"reb_random_normal\", \"reb_random_powerlaw\"):");
+        line("    getattr(rebound.clibrebound, _f).restype = ctypes.c_double");
+        line("def draw(function, *args):");
+        line("    return getattr(rebound.clibrebound, function)(ctypes.byref(sim), *map(ctypes.c_double, args))");
+        line("sim.rand_seed = {}", ring.seed);
+        line("ring_mass, i = 0.0, 0");
+        line("while ring_mass < {}:  # surface density times the area of the box", num(c.total_mass));
+        line("    x = draw(\"reb_random_uniform\", {}, {})", num(-c.half_x), num(c.half_x));
+        line("    y = draw(\"reb_random_uniform\", {}, {})", num(-c.half_y), num(c.half_y));
+        line("    z = draw(\"reb_random_normal\", {})  # variance: thickness squared", num(c.variance));
+        line("    r = draw(\"reb_random_powerlaw\", {}, {}, {})", num(ring.radius_min), num(ring.radius_max),
+            num(ring.radius_slope));
+        line("    m = {} * 4.0 / 3.0 * math.pi * r * r * r", num(ring.particle_density));
+        line("    sim.add(m=m, r=r, x=x, y=y, z=z, vy=-1.5 * x * {}, name=f\"ring{{i}}\")",
+            num(setup.shearing_sheet.omega));
+        line("    ring_mass += m");
+        line("    i += 1");
+    }
+
     line("");
     if (auto const active = setup.active_particle_count())
         line("sim.N_active = {}  # the remaining particles are test particles", *active);
     if (setup.move_to_com)
         line("sim.move_to_com()");
-    if (auto const& b = setup.boundary; b.type != BoundaryCondition::None)
-    {
-        line("");
-        line("# Set after adding the particles: REBOUND refuses particles outside of the box.");
-        line("sim.boundary = {}", quoted(boundary_name(b.type)));
-        line("sim.root_size = {}", num(b.root_size));
-        line("sim.N_root_x, sim.N_root_y, sim.N_root_z = {}, {}, {}", b.root_boxes[0], b.root_boxes[1], b.root_boxes[2]);
-        if (b.type == BoundaryCondition::Periodic)
-            line("sim.N_ghost_x, sim.N_ghost_y, sim.N_ghost_z = {}, {}, {}", b.ghost_boxes[0], b.ghost_boxes[1],
-                b.ghost_boxes[2]);
-        else
-            line("sim.track_energy_offset = 1");
-    }
+    if (!box_first)
+        python_box("# Set after adding the particles: REBOUND refuses particles outside of the box.");
     if (setup.chaos.megno)
     {
         line("");
@@ -299,10 +423,19 @@ std::string export_python(SimulationSetup const& setup, CodeExportOptions const&
     if (options.include_output)
     {
         line("");
-        line("E0 = sim.energy()");
-        line("sim.integrate({})", num(options.integrate_until));
-        line("dE = abs((sim.energy() - E0) / E0) if E0 != 0 else abs(sim.energy() - E0)");
-        line("print(f\"t = {{sim.t}}, N = {{sim.N}}, relative energy error = {{dE:.3e}}\")");
+        if (setup.is_shearing_sheet())
+        {
+            // The energy is not conserved in a shearing sheet.
+            line("sim.integrate({})", num(options.integrate_until));
+            line("print(f\"t = {{sim.t}}, N = {{sim.N}}\")");
+        }
+        else
+        {
+            line("E0 = sim.energy()");
+            line("sim.integrate({})", num(options.integrate_until));
+            line("dE = abs((sim.energy() - E0) / E0) if E0 != 0 else abs(sim.energy() - E0)");
+            line("print(f\"t = {{sim.t}}, N = {{sim.N}}, relative energy error = {{dE:.3e}}\")");
+        }
         if (setup.chaos.megno)
             line("print(f\"MEGNO = {{sim.megno()}}, Lyapunov exponent = {{sim.lyapunov()}}\")");
         line("for p in sim.particles:");
@@ -339,6 +472,24 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
     line("#include <stdlib.h>");
     line("#include \"rebound.h\"");
     line("");
+    if (uses_restitution_function(setup))
+    {
+        line("static double coefficient_of_restitution(const struct reb_simulation* const r, double v) {{");
+        line("    (void)r;");
+        if (setup.hard_sphere.restitution == RestitutionModel::Constant)
+        {
+            line("    (void)v;");
+            line("    return {};", num(setup.hard_sphere.epsilon));
+        }
+        else
+        {
+            line("    // Bridges et al. (1984): eps = (v / v_c)^-0.234, clamped to [0, 1]");
+            line("    double eps = pow(fabs(v) / {}, -0.234);", num(setup.hard_sphere.bridges_v_c));
+            line("    return eps > 1. ? 1. : (eps < 0. ? 0. : eps);");
+        }
+        line("}}");
+        line("");
+    }
     line("int main(int argc, char* argv[]) {{");
     line("    struct reb_simulation* r = reb_simulation_create();");
     if (auto const units = unit_comment(setup); !units.empty())
@@ -448,6 +599,9 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         line("    janus->scale_pos = {};", num(integrator.janus_scale_pos));
         line("    janus->scale_vel = {};", num(integrator.janus_scale_vel));
         break;
+    case IntegratorType::SEI:
+        line("    reb_simulation_set_integrator(r, \"sei\");");
+        break;
     }
     line("    r->dt = {};", num(integrator.dt));
 
@@ -455,13 +609,28 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         line("    r->softening = {};", num(setup.softening));
     if (uses_compensated_gravity(setup))
         line("    r->gravity = REB_GRAVITY_COMPENSATED;");
+    if (setup.gravity == GravityMode::Tree)
+    {
+        line("    r->gravity = REB_GRAVITY_TREE;");
+        line("    r->opening_angle2 = {}; // square of the opening angle", num(setup.opening_angle * setup.opening_angle));
+    }
+    if (setup.is_shearing_sheet())
+    {
+        line("    r->OMEGA = {}; // orbital frequency of the shearing sheet", num(setup.shearing_sheet.omega));
+        if (setup.shearing_sheet.omega_z > 0.0)
+            line("    r->OMEGAZ = {}; // vertical epicyclic frequency", num(setup.shearing_sheet.omega_z));
+    }
     if (setup.collision != CollisionDetection::None)
     {
-        line("    r->collision = {};",
-            setup.collision == CollisionDetection::Line ? "REB_COLLISION_LINE" : "REB_COLLISION_DIRECT");
+        line("    r->collision = REB_COLLISION_{};", upper(collision_name(setup.collision)));
         line("    r->collision_resolve = reb_collision_resolve_{};", resolve_name(setup.collision_resolution));
         if (setup.collision_resolution == CollisionResolution::Merge)
             line("    r->track_energy_offset = 1;");
+        if (uses_minimum_collision_velocity(setup))
+            line("    r->minimum_collision_velocity = {}; // multiplied by the particle radius",
+                num(setup.hard_sphere.minimum_velocity));
+        if (uses_restitution_function(setup))
+            line("    r->coefficient_of_restitution = coefficient_of_restitution;");
     }
 
     for (auto const [i, body] : std::views::enumerate(setup.bodies))
@@ -498,6 +667,33 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
         line("    }}");
     }
 
+    if (setup.ring.enabled)
+    {
+        auto const& ring = setup.ring;
+        auto const c = ring_constants(setup);
+        line("");
+        line("    {{ // Ring patch: same algorithm and random draws as REBOUND's shearing sheet example.");
+        line("        r->rand_seed = {};", ring.seed);
+        line("        double ring_mass = 0.;");
+        line("        for (int i = 0; ring_mass < {}; i++) {{ // surface density times the area of the box",
+            num(c.total_mass));
+        line("            struct reb_particle p = {{0}};");
+        line("            p.x = reb_random_uniform(r, {}, {});", num(-c.half_x), num(c.half_x));
+        line("            p.y = reb_random_uniform(r, {}, {});", num(-c.half_y), num(c.half_y));
+        line("            p.z = reb_random_normal(r, {}); // variance: thickness squared", num(c.variance));
+        line("            p.vy = -1.5 * p.x * {};", num(setup.shearing_sheet.omega));
+        line("            p.r = reb_random_powerlaw(r, {}, {}, {});", num(ring.radius_min), num(ring.radius_max),
+            num(ring.radius_slope));
+        line("            p.m = {} * 4. / 3. * M_PI * p.r * p.r * p.r;", num(ring.particle_density));
+        line("            reb_simulation_add(r, p);");
+        line("            char name[32];");
+        line(R"(            snprintf(name, sizeof(name), "ring%d", i);)");
+        line("            reb_particle_set_name(&r->particles[r->N - 1], name);");
+        line("            ring_mass += p.m;");
+        line("        }}");
+        line("    }}");
+    }
+
     line("");
     if (auto const active = setup.active_particle_count())
         line("    r->N_active = {}; // the remaining particles are test particles", *active);
@@ -507,12 +703,11 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
     {
         line("");
         line("    // Set after adding the particles: REBOUND refuses particles outside of the box.");
-        line("    r->boundary = {};",
-            b.type == BoundaryCondition::Periodic ? "REB_BOUNDARY_PERIODIC" : "REB_BOUNDARY_OPEN");
+        line("    r->boundary = REB_BOUNDARY_{};", upper(boundary_name(b.type)));
         line("    r->root_size = {};", num(b.root_size));
         line("    r->N_root_x = {}; r->N_root_y = {}; r->N_root_z = {};", b.root_boxes[0], b.root_boxes[1],
             b.root_boxes[2]);
-        if (b.type == BoundaryCondition::Periodic)
+        if (has_ghost_boxes(b.type))
             line("    r->N_ghost_x = {}; r->N_ghost_y = {}; r->N_ghost_z = {};", b.ghost_boxes[0], b.ghost_boxes[1],
                 b.ghost_boxes[2]);
         else
@@ -528,10 +723,19 @@ std::string export_c(SimulationSetup const& setup, CodeExportOptions const& opti
     if (options.include_output)
     {
         line("");
-        line("    double E0 = reb_simulation_energy(r);");
-        line("    reb_simulation_integrate(r, {});", num(options.integrate_until));
-        line("    double dE = E0 != 0. ? fabs((reb_simulation_energy(r) - E0) / E0) : fabs(reb_simulation_energy(r) - E0);");
-        line(R"(    printf("t = %g, N = %zu, relative energy error = %.3e\n", r->t, r->N, dE);)");
+        if (setup.is_shearing_sheet())
+        {
+            // The energy is not conserved in a shearing sheet.
+            line("    reb_simulation_integrate(r, {});", num(options.integrate_until));
+            line(R"(    printf("t = %.16g, N = %zu\n", r->t, r->N);)");
+        }
+        else
+        {
+            line("    double E0 = reb_simulation_energy(r);");
+            line("    reb_simulation_integrate(r, {});", num(options.integrate_until));
+            line("    double dE = E0 != 0. ? fabs((reb_simulation_energy(r) - E0) / E0) : fabs(reb_simulation_energy(r) - E0);");
+            line(R"(    printf("t = %g, N = %zu, relative energy error = %.3e\n", r->t, r->N, dE);)");
+        }
         if (setup.chaos.megno)
             line(R"(    printf("MEGNO = %.16g, Lyapunov exponent = %.16g\n", reb_simulation_megno(r), reb_simulation_lyapunov(r));)");
         line("    for (size_t i = 0; i < r->N; i++) {{");

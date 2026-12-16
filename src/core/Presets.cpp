@@ -258,6 +258,39 @@ SimulationSetup gravity_assist()
     return setup;
 }
 
+// A patch of Saturn's A ring in the shearing sheet, after REBOUND's
+// shearing_sheet example (SI units).
+SimulationSetup saturn_rings()
+{
+    SimulationSetup setup;
+    setup.title = "Saturn's rings (shearing sheet)";
+    setup.units = UnitSystem::SI;
+    setup.g = unit_info(UnitSystem::SI).g;
+    setup.move_to_com = false;
+
+    double const omega = 0.00013143527; // orbital frequency at ~130,000 km from Saturn (rad/s)
+    setup.shearing_sheet.omega = omega;
+    setup.integrator.type = IntegratorType::SEI;
+    setup.integrator.dt = 1e-3 * 2.0 * std::numbers::pi / omega; // 1000 steps per orbit
+
+    setup.gravity = GravityMode::Tree;
+    setup.opening_angle = 0.7;
+    setup.softening = 0.1;
+    setup.collision = CollisionDetection::Tree;
+    setup.collision_resolution = CollisionResolution::HardSphere;
+    setup.hard_sphere.restitution = RestitutionModel::Bridges;
+    setup.hard_sphere.minimum_velocity = 1.0 * omega * 0.001; // small fraction of the shear across a particle
+
+    setup.boundary.type = BoundaryCondition::Shear;
+    setup.boundary.root_size = 100.0;
+    setup.boundary.root_boxes = { 2, 2, 1 };
+    setup.boundary.ghost_boxes = { 2, 2, 0 };
+
+    setup.ring.enabled = true; // defaults: 400 kg/m^2, ice of 400 kg/m^3, radii 1-4 m (slope -3), 1 m thick
+    setup.ring.seed = 1;
+    return setup;
+}
+
 constexpr std::array preset_list {
     Preset { "Solar system (J2000)", "Sun and the eight planets, WHFast, AU/yr/Msun.", solar_system },
     Preset { "Inner solar system + Jupiter", "Mercury to Jupiter with IAS15.", inner_solar_system },
@@ -267,6 +300,9 @@ constexpr std::array preset_list {
     Preset { "Asteroid belt", "Jupiter and 500 massless asteroids (test particles).", asteroid_belt },
     Preset { "Compact system (mergers)", "Eight closely packed planets, MERCURIUS + collisions.", compact_system },
     Preset { "Gravity assist", "Gravity assist", gravity_assist },
+    Preset { "Saturn's rings (shearing sheet)",
+        "~1500 colliding, self-gravitating ring particles in a 200 m patch: SEI, shear boundary, tree code.",
+        saturn_rings, 2000.0 }, // one orbit (13 h) in 24 s
     Preset { "Empty system", "A single star to start from scratch.", single_star },
 };
 

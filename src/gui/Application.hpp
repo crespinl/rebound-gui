@@ -163,6 +163,11 @@ private:
     double m_stop_at = 100.0;
     bool m_pause_on_single_particle = true;
     double m_measured_speed = 0.0;
+    struct SpeedWindow
+    {
+        double simulated = 0.0; // simulated time integrated during the window
+        double real = 0.0;      // real seconds
+    } m_speed_window;
     std::optional<double> m_pending_frame_target; // used while recording a video
     std::optional<double> m_playback_clock;      // simulated time the display should have reached
 
@@ -172,6 +177,9 @@ private:
         float log10_energy_error;
         float log10_angular_momentum_error;
         float megno; // NaN when the simulation does not compute it
+        // Shearing sheet only (NaN otherwise).
+        float velocity_dispersion;
+        float rms_height;
     };
     std::vector<DiagnosticSample> m_diagnostics;
     std::chrono::steady_clock::time_point m_last_sample {};
@@ -179,6 +187,7 @@ private:
     double m_current_angular_momentum_error = 0.0;
     double m_current_megno = 0.0;
     double m_current_lyapunov = 0.0;
+    Simulation::SheetStatistics m_current_sheet {};
     std::optional<double> m_log_dt_average; // running average of log(timestep)
     bool m_timestep_warned = false;
 

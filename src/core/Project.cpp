@@ -72,7 +72,8 @@ EnumNames<UnitSystem> const unit_names { { UnitSystem::Code, "code" }, { UnitSys
 EnumNames<IntegratorType> const integrator_names { { IntegratorType::IAS15, "ias15" },
     { IntegratorType::WHFast, "whfast" }, { IntegratorType::Mercurius, "mercurius" },
     { IntegratorType::TRACE, "trace" }, { IntegratorType::Leapfrog, "leapfrog" }, { IntegratorType::BS, "bs" },
-    { IntegratorType::SABA, "saba" }, { IntegratorType::EOS, "eos" }, { IntegratorType::JANUS, "janus" } };
+    { IntegratorType::SABA, "saba" }, { IntegratorType::EOS, "eos" }, { IntegratorType::JANUS, "janus" },
+    { IntegratorType::SEI, "sei" } };
 EnumNames<Ias15AdaptiveMode> const adaptive_mode_names { { Ias15AdaptiveMode::Individual, "individual" },
     { Ias15AdaptiveMode::Global, "global" }, { Ias15AdaptiveMode::PRS23, "prs23" },
     { Ias15AdaptiveMode::Aarseth85, "aarseth85" } };
@@ -112,13 +113,17 @@ void read_saba_type(json const& j, char const* key, SabaType& type)
 }
 
 EnumNames<GravityMode> const gravity_names { { GravityMode::Basic, "basic" },
-    { GravityMode::Compensated, "compensated" } };
+    { GravityMode::Compensated, "compensated" }, { GravityMode::Tree, "tree" } };
 EnumNames<CollisionDetection> const collision_names { { CollisionDetection::None, "none" },
-    { CollisionDetection::Direct, "direct" }, { CollisionDetection::Line, "line" } };
+    { CollisionDetection::Direct, "direct" }, { CollisionDetection::Line, "line" },
+    { CollisionDetection::Tree, "tree" }, { CollisionDetection::LineTree, "linetree" } };
 EnumNames<CollisionResolution> const resolution_names { { CollisionResolution::Merge, "merge" },
     { CollisionResolution::HardSphere, "hardsphere" }, { CollisionResolution::Halt, "halt" } };
 EnumNames<BoundaryCondition> const boundary_names { { BoundaryCondition::None, "none" },
-    { BoundaryCondition::Open, "open" }, { BoundaryCondition::Periodic, "periodic" } };
+    { BoundaryCondition::Open, "open" }, { BoundaryCondition::Periodic, "periodic" },
+    { BoundaryCondition::Shear, "shear" } };
+EnumNames<RestitutionModel> const restitution_names { { RestitutionModel::Elastic, "elastic" },
+    { RestitutionModel::Constant, "constant" }, { RestitutionModel::Bridges, "bridges" } };
 EnumNames<BodyInitMode> const init_mode_names { { BodyInitMode::Cartesian, "cartesian" },
     { BodyInitMode::Orbital, "orbital" } };
 EnumNames<AnomalyType> const anomaly_names { { AnomalyType::True, "true" }, { AnomalyType::Mean, "mean" } };
@@ -323,10 +328,22 @@ void to_json(json& j, SimulationSetup const& setup)
         { "G", setup.g },
         { "integrator", integrator_to_json(setup.integrator) },
         { "gravity", enum_name(setup.gravity, gravity_names) },
+        { "openingAngle", setup.opening_angle },
         { "softening", setup.softening },
         { "collision",
             { { "detection", enum_name(setup.collision, collision_names) },
                 { "resolution", enum_name(setup.collision_resolution, resolution_names) } } },
+        { "hardSphere",
+            { { "restitution", enum_name(setup.hard_sphere.restitution, restitution_names) },
+                { "epsilon", setup.hard_sphere.epsilon }, { "bridgesVc", setup.hard_sphere.bridges_v_c },
+                { "minimumVelocity", setup.hard_sphere.minimum_velocity } } },
+        { "shearingSheet", { { "omega", setup.shearing_sheet.omega }, { "omegaZ", setup.shearing_sheet.omega_z } } },
+        { "ring",
+            { { "enabled", setup.ring.enabled }, { "surfaceDensity", setup.ring.surface_density },
+                { "particleDensity", setup.ring.particle_density }, { "radiusMin", setup.ring.radius_min },
+                { "radiusMax", setup.ring.radius_max }, { "radiusSlope", setup.ring.radius_slope },
+                { "thickness", setup.ring.thickness }, { "seed", setup.ring.seed },
+                { "color", json_color(setup.ring.color) } } },
         { "boundary",
             { { "type", enum_name(setup.boundary.type, boundary_names) }, { "rootSize", setup.boundary.root_size },
                 { "rootBoxes", setup.boundary.root_boxes }, { "ghostBoxes", setup.boundary.ghost_boxes } } },
@@ -346,11 +363,37 @@ void from_json(json const& j, SimulationSetup& setup)
     if (auto const it = j.find("integrator"); it != j.end())
         setup.integrator = integrator_from_json(*it);
     read_enum(j, "gravity", setup.gravity, gravity_names);
+    read(j, "openingAngle", setup.opening_angle);
     read(j, "softening", setup.softening);
     if (auto const it = j.find("collision"); it != j.end())
     {
         read_enum(*it, "detection", setup.collision, collision_names);
         read_enum(*it, "resolution", setup.collision_resolution, resolution_names);
+    }
+    if (auto const it = j.find("hardSphere"); it != j.end())
+    {
+        read_enum(*it, "restitution", setup.hard_sphere.restitution, restitution_names);
+        read(*it, "epsilon", setup.hard_sphere.epsilon);
+        read(*it, "bridgesVc", setup.hard_sphere.bridges_v_c);
+        read(*it, "minimumVelocity", setup.hard_sphere.minimum_velocity);
+    }
+    if (auto const it = j.find("shearingSheet"); it != j.end())
+    {
+        read(*it, "omega", setup.shearing_sheet.omega);
+        read(*it, "omegaZ", setup.shearing_sheet.omega_z);
+    }
+    if (auto const it = j.find("ring"); it != j.end())
+    {
+        auto& ring = setup.ring;
+        read(*it, "enabled", ring.enabled);
+        read(*it, "surfaceDensity", ring.surface_density);
+        read(*it, "particleDensity", ring.particle_density);
+        read(*it, "radiusMin", ring.radius_min);
+        read(*it, "radiusMax", ring.radius_max);
+        read(*it, "radiusSlope", ring.radius_slope);
+        read(*it, "thickness", ring.thickness);
+        read(*it, "seed", ring.seed);
+        read(*it, "color", ring.color);
     }
     if (auto const it = j.find("boundary"); it != j.end())
     {
